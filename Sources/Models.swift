@@ -1,0 +1,284 @@
+import Foundation
+
+struct AppSettings: Codable, Equatable, Sendable {
+    var calendarName: String = "CodexBar Quotas"
+    var includeShortWindowBlocks: Bool = true
+    var includeShortResetMarkers: Bool = true
+    var includeLongResetMarkers: Bool = true
+    var addAlertAtReset: Bool = false
+    var removeEndedEvents: Bool = false
+
+    static let defaultsKey = "codexbar.calendar.settings.v1"
+
+    static func load(from defaults: UserDefaults = .standard) -> AppSettings {
+        guard let data = defaults.data(forKey: defaultsKey),
+              let decoded = try? JSONDecoder().decode(AppSettings.self, from: data) else {
+            return AppSettings()
+        }
+        return decoded
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) {
+            defaults.set(data, forKey: Self.defaultsKey)
+        }
+    }
+}
+
+struct QuotaWindow: Equatable, Sendable {
+    let provider: String
+    let slot: String
+    let label: String
+    let windowMinutes: Int?
+    let resetsAt: Date
+    let usedPercent: Double
+    let paceSummary: String?
+    let updatedAt: Date?
+
+    var isShortWindow: Bool {
+        if let minutes = windowMinutes {
+            return minutes <= 360
+        }
+        return false
+    }
+
+    var roundedUsedPercent: Int {
+        Int(usedPercent.rounded())
+    }
+
+    var remainingPercent: Int {
+        max(0, min(100, 100 - roundedUsedPercent))
+    }
+
+    var providerDisplayName: String {
+        switch provider.lowercased() {
+        case "codex": "Codex"
+        case "openai": "OpenAI"
+        case "claude": "Claude"
+        case "grok": "Grok"
+        case "xai": "xAI"
+        case "gemini": "Gemini"
+        case "cursor": "Cursor"
+        case "copilot": "Copilot"
+        case "opencode": "OpenCode"
+        case "opencodego": "OpenCode Go"
+        case "openrouter": "OpenRouter"
+        case "deepseek": "DeepSeek"
+        case "perplexity": "Perplexity"
+        default: provider.capitalized
+        }
+    }
+}
+
+enum PlannedEventKind: String, Equatable, Sendable {
+    case windowBlock = "window"
+    case resetMarker = "reset"
+}
+
+struct CalendarEventPlan: Equatable, Sendable {
+    let key: String
+    let provider: String
+    let slot: String
+    let kind: PlannedEventKind
+    let title: String
+    let startDate: Date
+    let endDate: Date
+    let notes: String
+    let addAlertAtStart: Bool
+
+    var markerToken: String {
+        "[codexbar-cal:v1:\(key)]"
+    }
+
+    var fullNotes: String {
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return markerToken
+        }
+        return "\(trimmed)\n\n\(markerToken)"
+    }
+}
+
+enum CodexBarDateParser {
+    private static let withFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let standard: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    static func parse(_ string: String?) -> Date? {
+        guard let string = string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !string.isEmpty else {
+            return nil
+        }
+        return withFractional.date(from: string) ?? standard.date(from: string)
+    }
+}
+
+enum CodexBarPayloadParser {
+    static func parse(data: Data) throws -> [QuotaWindow] {
+        let obj = try JSONSerialization.jsonObject(with: data)
+        if let array = obj as? [[String: Any]] {
+            return parseCLIUsageArray(array)
+        }
+        if let dict = obj as? [String: Any] {
+            if dict["usage"] is [String: Any] {
+                return parseCLIUsageArray([dict])
+            }
+            return parseHookPayload(dict)
+        }
+        return []
+    }
+
+    static func parseCLIUsageArray(_ entries: [[String: Any]]) -> [QuotaWindow] {
+        var result: [QuotaWindow] = []
+        let slots = ["primary", "secondary", "tertiary"]
+
+        for entry in entries {
+            guard let provider = entry["provider"] as? String,
+                  let usage = entry["usage"] as? [String: Any] else {
+                continue
+            }
+            let labels = entry["rateWindowLabels"] as? [String: Any]
+            let pace = entry["pace"] as? [String: Any]
+            let updatedAt = CodexBarDateParser.parse(usage["updatedAt"] as? String)
+
+            for slot in slots {
+                guard let window = usage[slot] as? [String: Any],
+                      let resetsAt = CodexBarDateParser.parse(window["resetsAt"] as? String) else {
+                    continue
+                }
+                let windowMinutes = intValue(window["windowMinutes"])
+                let usedPercent = doubleValue(window["usedPercent"]) ?? 0
+                let label = nonEmptyString(labels?[slot] as? String) ?? inferLabel(windowMinutes: windowMinutes, slot: slot)
+                let paceEntry = pace?[slot] as? [String: Any]
+                let paceSummary = nonEmptyString(paceEntry?["summary"] as? String)
+
+                result.append(
+                    QuotaWindow(
+                        provider: provider,
+                        slot: slot,
+                        label: label,
+                        windowMinutes: windowMinutes,
+                        resetsAt: resetsAt,
+                        usedPercent: usedPercent,
+                        paceSummary: paceSummary,
+                        updatedAt: updatedAt
+                    )
+                )
+            }
+        }
+
+        return result
+    }
+
+    static func parseHookPayload(_ dict: [String: Any]) -> [QuotaWindow] {
+        guard let provider = nonEmptyString(dict["provider"] as? String) else {
+            return []
+        }
+        let updatedAt = CodexBarDateParser.parse(
+            (dict["timestamp"] as? String) ?? (dict["observedAt"] as? String)
+        )
+        var result: [QuotaWindow] = []
+
+        // Primary window (Hooks emit singular `resetAt` / `usagePercent`, also accept plural as fallback)
+        let primaryReset = CodexBarDateParser.parse(
+            (dict["resetAt"] as? String) ?? (dict["resetsAt"] as? String)
+        )
+        if let primaryReset {
+            let minutes = intValue(dict["windowMinutes"])
+            let used = doubleValue(dict["usagePercent"]) ?? doubleValue(dict["usedPercent"]) ?? 0
+            result.append(
+                QuotaWindow(
+                    provider: provider,
+                    slot: "primary",
+                    label: inferLabel(windowMinutes: minutes, slot: "primary"),
+                    windowMinutes: minutes,
+                    resetsAt: primaryReset,
+                    usedPercent: used,
+                    paceSummary: nil,
+                    updatedAt: updatedAt
+                )
+            )
+        }
+
+        // Secondary window
+        let secondaryReset = CodexBarDateParser.parse(
+            (dict["secondaryResetAt"] as? String) ?? (dict["secondaryResetsAt"] as? String)
+        )
+        if let secondaryReset {
+            let minutes = intValue(dict["secondaryWindowMinutes"])
+            let used = doubleValue(dict["secondaryUsagePercent"]) ?? doubleValue(dict["secondaryUsedPercent"]) ?? 0
+            result.append(
+                QuotaWindow(
+                    provider: provider,
+                    slot: "secondary",
+                    label: inferLabel(windowMinutes: minutes, slot: "secondary"),
+                    windowMinutes: minutes,
+                    resetsAt: secondaryReset,
+                    usedPercent: used,
+                    paceSummary: nil,
+                    updatedAt: updatedAt
+                )
+            )
+        }
+
+        return result
+    }
+
+    static func inferLabel(windowMinutes: Int?, slot: String) -> String {
+        guard let minutes = windowMinutes else {
+            return slot.capitalized
+        }
+        if minutes == 300 {
+            return "5h Session"
+        }
+        if minutes < 1440 && minutes % 60 == 0 {
+            return "\(minutes / 60)h Session"
+        }
+        if minutes < 1440 {
+            return "\(minutes)m Window"
+        }
+        if minutes == 10080 {
+            return "Weekly"
+        }
+        if minutes == 1440 {
+            return "Daily"
+        }
+        if minutes >= 40000 {
+            return "Monthly"
+        }
+        if minutes % 1440 == 0 {
+            return "\(minutes / 1440)d Window"
+        }
+        return "\(minutes)m Window"
+    }
+
+    private static func intValue(_ any: Any?) -> Int? {
+        if let i = any as? Int { return i }
+        if let d = any as? Double { return Int(d.rounded()) }
+        if let s = any as? String { return Int(s) }
+        return nil
+    }
+
+    private static func doubleValue(_ any: Any?) -> Double? {
+        if let d = any as? Double { return d }
+        if let i = any as? Int { return Double(i) }
+        if let s = any as? String { return Double(s) }
+        return nil
+    }
+
+    private static func nonEmptyString(_ s: String?) -> String? {
+        guard let trimmed = s?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+}
