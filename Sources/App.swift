@@ -83,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.onMenuBarConfigChanged = { [weak self] in
             self?.applyStatusItemVisibility()
         }
+        controller.onRestoreFocusAfterPrompt = { [weak self] in
+            self?.settingsController?.bringToFrontIfVisible()
+        }
         applyStatusItemVisibility()
     }
 

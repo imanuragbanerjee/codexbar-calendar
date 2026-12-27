@@ -13,6 +13,7 @@ final class SyncController: ObservableObject {
         }
     }
     var onMenuBarConfigChanged: (() -> Void)?
+    var onRestoreFocusAfterPrompt: (() -> Void)?
     @Published var cliAvailable: Bool = false
     @Published var hooksInstalled: Bool = false
     @Published var hasCalendarAccess: Bool = false
@@ -83,9 +84,13 @@ final class SyncController: ObservableObject {
         }
 
         do {
+            let hadAccess = calendarStore.hasFullAccess
             try await calendarStore.requestAccess()
             hasCalendarAccess = true
             calendarAccessDenied = false
+            if !hadAccess {
+                onRestoreFocusAfterPrompt?()
+            }
 
             let windows = try await CodexBarBridge.fetchUsageWindows()
             if windows.isEmpty {
@@ -119,6 +124,7 @@ final class SyncController: ObservableObject {
             lastError = error.localizedDescription
             refreshStatuses()
         }
+        onRestoreFocusAfterPrompt?()
     }
 
     func installHookRules() {

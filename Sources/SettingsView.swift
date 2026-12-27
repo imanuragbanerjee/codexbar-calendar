@@ -43,8 +43,25 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func bringToFrontIfVisible() {
+        guard window.isVisible else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async {
+            if NSApp.activationPolicy() != .accessory {
+                NSApp.setActivationPolicy(.accessory)
+            }
+        }
     }
 }
 
@@ -207,10 +224,7 @@ private struct GeneralPaneView: View {
                     }
                 }
 
-                Picker("Show in menu bar", selection: $controller.settings.showInMenuBar) {
-                    Text("Icon").tag(true)
-                    Text("None").tag(false)
-                }
+                Toggle("Show in menu bar", isOn: $controller.settings.showInMenuBar)
 
                 Picker("When clicking menu bar icon", selection: $controller.settings.menuClickAction) {
                     ForEach(MenuBarClickAction.allCases, id: \.self) { action in
