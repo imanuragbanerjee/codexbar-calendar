@@ -192,6 +192,7 @@ final class SyncController: ObservableObject {
         }
         let fm = FileManager.default
         let inbox = CodexBarPaths.inboxDirectory
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: inbox.path)
         guard let files = try? fm.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
             .filter({ $0.pathExtension == "json" })
             .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }),
