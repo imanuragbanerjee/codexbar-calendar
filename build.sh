@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-version="0.1.0"
+version="${VERSION:-0.1.0}"
 app=".build/CodexBarCalendar.app"
 rm -rf "$app" .build/AppIcon.iconset
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources" .build/cache .build/AppIcon.iconset
@@ -72,8 +72,13 @@ swiftc -parse-as-library -target arm64-apple-macos14.0 -module-cache-path .build
     -o "$app/Contents/Helpers/CodexBarCalendarHook"
 
 identity="${CODEXBAR_CAL_SIGN_IDENTITY:--}"
-codesign --force --sign "$identity" "$app/Contents/Helpers/CodexBarCalendarHook"
-codesign --force --sign "$identity" --entitlements .build/Entitlements.plist "$app"
+if [[ "$identity" != "-" ]]; then
+    codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/Helpers/CodexBarCalendarHook"
+    codesign --force --options runtime --timestamp --sign "$identity" --entitlements .build/Entitlements.plist "$app"
+else
+    codesign --force --sign - "$app/Contents/Helpers/CodexBarCalendarHook"
+    codesign --force --sign - --entitlements .build/Entitlements.plist "$app"
+fi
 codesign --verify --strict --deep "$app"
 
 echo "Built: $PWD/$app"

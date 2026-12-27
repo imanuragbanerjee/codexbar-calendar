@@ -58,3 +58,16 @@ brew install --cask codexbar-calendar
 - **Calendar (Full Access):** needed to find and update existing events in place rather than creating duplicates.
 - **No App Sandbox:** needed only to invoke `/Applications/CodexBar.app/Contents/Helpers/CodexBarCLI` on manual sync.
 - **No Keychain / browser cookies / network logic** in this app.
+
+> **Moving the app:** If you move `CodexBarCalendar.app` out of `.build/` into `/Applications/`, click **Update Hook Rules** once in **Settings → Hooks** so CodexBar points at the new helper path.
+
+## Releasing (when ready)
+
+Tagging a SemVer release (`git tag v0.1.0 && git push --tags`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build, test, archive, checksum, and create a **draft** GitHub Release. Developer ID signing and notarization activate automatically once you add these repository secrets:
+
+- Signing: `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`
+- Notarization: `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
+
+## License
+
+[MIT](LICENSE) © 2026 Anurag Banerjee
