@@ -261,12 +261,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func addItem(to menu: NSMenu, title: String, action: Selector, key: String = "") -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
         item.target = self
-        item.image = nil
-        // macOS 27 auto-injects a gear icon on "Settings…"; keep all rows cleanly aligned as text-only.
-        // Set via selector/KVC so older CI SDKs (e.g. macOS 15) still compile cleanly.
-        if #available(macOS 27.0, *), item.responds(to: NSSelectorFromString("setPreferredImageVisibility:")) {
-            item.setValue(2, forKey: "preferredImageVisibility") // NSMenuItem.ImageVisibility.hidden
-        }
         return item
     }
 
