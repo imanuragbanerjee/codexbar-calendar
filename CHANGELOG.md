@@ -18,4 +18,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hideable menu bar icon toggle with reopen-to-foreground support.
 - Sparkle 2.11.1 auto-updater integration (activates automatically when `SPARKLE_PUBLIC_KEY` is supplied).
 - Rendered 2x Retina Settings screenshots (`docs/screenshots/`).
-- Homebrew Cask (`packaging/homebrew/codexbar-calendar.rb`) and GitHub Actions CI/Release workflows.
+- GitHub Actions CI/Release workflows and Homebrew cask in `imanuragbanerjee/homebrew-tap`.
