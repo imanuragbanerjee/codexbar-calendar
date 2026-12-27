@@ -251,5 +251,6 @@ struct ParserAndPlannerTests {
         expect(!decoded.includeShortWindowBlocks, "Expected preserved includeShortWindowBlocks")
         expect(decoded.showInMenuBar, "Expected default showInMenuBar = true")
         expect(decoded.menuClickAction == .showMenu, "Expected default menuClickAction = .showMenu")
+        expect(decoded.preferredSourceID == "", "Expected default preferredSourceID = empty")
     }
 }

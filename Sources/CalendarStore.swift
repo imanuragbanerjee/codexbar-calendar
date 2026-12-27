@@ -2,6 +2,12 @@ import AppKit
 import EventKit
 import Foundation
 
+struct CalendarSourceOption: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let kind: String
+}
+
 struct SyncSummary: Equatable, Sendable {
     let created: Int
     let updated: Int
@@ -73,9 +79,37 @@ final class CalendarStore {
         NSWorkspace.shared.open(Self.privacySettingsURL)
     }
 
+    func availableWritableSources() -> [CalendarSourceOption] {
+        guard hasFullAccess else { return [] }
+        refreshStore(forceReset: needsReset)
+        let allowed: Set<EKSourceType> = [.local, .calDAV, .exchange]
+        return store.sources
+            .filter { allowed.contains($0.sourceType) }
+            .map { source in
+                let kind: String = switch source.sourceType {
+                case .local: "Local"
+                case .calDAV: "Cloud"
+                case .exchange: "Exchange"
+                default: "Other"
+                }
+                let display = source.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                return CalendarSourceOption(
+                    id: source.sourceIdentifier,
+                    title: display.isEmpty ? (source.sourceType == .local ? "On My Mac" : kind) : display,
+                    kind: kind
+                )
+            }
+            .sorted { lhs, rhs in
+                if lhs.kind == "Local" && rhs.kind != "Local" { return true }
+                if lhs.kind != "Local" && rhs.kind == "Local" { return false }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            }
+    }
+
     func sync(
         plans: [CalendarEventPlan],
         calendarName: String,
+        preferredSourceID: String = "",
         isFullSnapshot: Bool,
         enabledKinds: Set<PlannedEventKind>,
         removeEndedEvents: Bool = false
@@ -85,7 +119,7 @@ final class CalendarStore {
             throw CalendarStoreError.permissionDenied
         }
 
-        let calendar = try findOrCreateCalendar(named: calendarName)
+        let calendar = try findOrCreateCalendar(named: calendarName, preferredSourceID: preferredSourceID)
 
         // Query a wide range around now covering past/future rolling & monthly windows.
         let now = Date()
@@ -193,7 +227,7 @@ final class CalendarStore {
         store.refreshSourcesIfNecessary()
     }
 
-    private func findOrCreateCalendar(named name: String) throws -> EKCalendar {
+    private func findOrCreateCalendar(named name: String, preferredSourceID: String) throws -> EKCalendar {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetName = trimmed.isEmpty ? "CodexBar Quotas" : trimmed
         if let existing = store.calendars(for: .event).first(where: { $0.title == targetName && $0.allowsContentModifications }) {
@@ -204,8 +238,11 @@ final class CalendarStore {
         calendar.title = targetName
         calendar.cgColor = NSColor.systemTeal.cgColor
 
-        // Prefer local source, then default calendar's source, then first writable CalDAV/Exchange source.
-        if let local = store.sources.first(where: { $0.sourceType == .local }) {
+        // Honor explicit user choice first; otherwise prefer local, then default calendar's source, then first writable cloud source.
+        if !preferredSourceID.isEmpty,
+           let preferred = store.sources.first(where: { $0.sourceIdentifier == preferredSourceID }) {
+            calendar.source = preferred
+        } else if let local = store.sources.first(where: { $0.sourceType == .local }) {
             calendar.source = local
         } else if let defaultSource = store.defaultCalendarForNewEvents?.source {
             calendar.source = defaultSource

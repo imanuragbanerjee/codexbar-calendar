@@ -22,6 +22,7 @@ final class SyncController: ObservableObject {
     @Published var lastSyncDate: Date?
     @Published var lastStatusMessage: String = "Ready"
     @Published var lastError: String?
+    @Published var availableSources: [CalendarSourceOption] = []
     @Published var launchAtLogin: Bool = false
     @Published var loginRequiresApproval: Bool = false
 
@@ -56,6 +57,7 @@ final class SyncController: ObservableObject {
         hooksInstalled = CodexBarBridge.isHookInstalled()
         hasCalendarAccess = calendarStore.hasFullAccess
         calendarAccessDenied = !calendarStore.hasFullAccess && calendarStore.isDeniedOrRestricted
+        availableSources = calendarStore.availableWritableSources()
         if #available(macOS 13.0, *) {
             let status = SMAppService.mainApp.status
             launchAtLogin = status == .enabled || status == .requiresApproval
@@ -100,6 +102,7 @@ final class SyncController: ObservableObject {
             let summary = try calendarStore.sync(
                 plans: plans,
                 calendarName: settings.calendarName,
+                preferredSourceID: settings.preferredSourceID,
                 isFullSnapshot: true,
                 enabledKinds: enabledKinds,
                 removeEndedEvents: settings.removeEndedEvents
@@ -215,6 +218,7 @@ final class SyncController: ObservableObject {
                 _ = try calendarStore.sync(
                     plans: plans,
                     calendarName: settings.calendarName,
+                    preferredSourceID: settings.preferredSourceID,
                     isFullSnapshot: false,
                     enabledKinds: enabledKinds,
                     removeEndedEvents: settings.removeEndedEvents

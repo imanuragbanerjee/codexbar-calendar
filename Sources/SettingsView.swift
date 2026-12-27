@@ -319,10 +319,18 @@ private struct CalendarPaneView: View {
         Form {
             Section {
                 TextField("Target Calendar", text: $controller.settings.calendarName)
+                if !controller.availableSources.isEmpty {
+                    Picker("Account", selection: $controller.settings.preferredSourceID) {
+                        Text("Automatic (On My Mac first)").tag("")
+                        ForEach(controller.availableSources) { source in
+                            Text(source.title).tag(source.id)
+                        }
+                    }
+                }
             } header: {
                 Text("Destination")
             } footer: {
-                Text("Events are written into a separate toggleable calendar in Apple Calendar.app. Your primary calendar is never modified.")
+                Text("Events are written into a separate toggleable calendar in Apple Calendar.app. Account applies when creating a new calendar; your primary calendar is never modified.")
             }
 
             Section("Events") {

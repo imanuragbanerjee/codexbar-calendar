@@ -22,6 +22,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var removeEndedEvents: Bool = false
     var showInMenuBar: Bool = true
     var menuClickAction: MenuBarClickAction = .showMenu
+    var preferredSourceID: String = ""
 
     static let defaultsKey = "codexbar.calendar.settings.v1"
 
@@ -38,6 +39,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         removeEndedEvents = try c.decodeIfPresent(Bool.self, forKey: .removeEndedEvents) ?? false
         showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? true
         menuClickAction = try c.decodeIfPresent(MenuBarClickAction.self, forKey: .menuClickAction) ?? .showMenu
+        preferredSourceID = try c.decodeIfPresent(String.self, forKey: .preferredSourceID) ?? ""
     }
 
     static func load(from defaults: UserDefaults = .standard) -> AppSettings {
