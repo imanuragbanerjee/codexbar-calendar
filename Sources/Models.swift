@@ -2,11 +2,13 @@ import Foundation
 
 enum MenuBarClickAction: String, Codable, Equatable, CaseIterable, Sendable {
     case showMenu
+    case openSettings
     case syncNow
 
     var title: String {
         switch self {
         case .showMenu: "Show menu"
+        case .openSettings: "Open Settings"
         case .syncNow: "Sync now"
         }
     }
@@ -21,7 +23,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var alertMinutesBefore: Int = 0
     var removeEndedEvents: Bool = false
     var showInMenuBar: Bool = true
-    var menuClickAction: MenuBarClickAction = .showMenu
+    var menuClickAction: MenuBarClickAction = .openSettings
     var preferredSourceID: String = ""
 
     static let defaultsKey = "codexbar.calendar.settings.v1"
@@ -38,7 +40,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         alertMinutesBefore = try c.decodeIfPresent(Int.self, forKey: .alertMinutesBefore) ?? 0
         removeEndedEvents = try c.decodeIfPresent(Bool.self, forKey: .removeEndedEvents) ?? false
         showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? true
-        menuClickAction = try c.decodeIfPresent(MenuBarClickAction.self, forKey: .menuClickAction) ?? .showMenu
+        menuClickAction = try c.decodeIfPresent(MenuBarClickAction.self, forKey: .menuClickAction) ?? .openSettings
         preferredSourceID = try c.decodeIfPresent(String.self, forKey: .preferredSourceID) ?? ""
     }
 

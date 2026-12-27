@@ -63,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
         statusMenu.delegate = self
+        statusMenu.autoenablesItems = false
+        statusMenu.showsStateColumn = false
+        statusMenu.minimumWidth = 230
 
         controller.onMenuBarConfigChanged = { [weak self] in
             self?.applyStatusItemVisibility()
@@ -102,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     item.menu = statusMenu
                     button.target = nil
                     button.action = nil
-                case .syncNow:
+                case .openSettings, .syncNow:
                     item.menu = nil
                     button.target = self
                     button.action = #selector(statusItemClicked(_:))
@@ -116,53 +119,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
-        if NSApp.currentEvent?.type == .rightMouseUp {
-            menuNeedsUpdate(statusMenu)
-            statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+        if NSApp.currentEvent?.type == .rightMouseUp, let item = statusItem {
+            let menu = buildMenu()
+            item.menu = menu
+            sender.performClick(nil)
+            item.menu = nil
         } else {
-            syncNow()
+            switch controller.settings.menuClickAction {
+            case .openSettings:
+                openSettings()
+            case .syncNow:
+                syncNow()
+            case .showMenu:
+                break
+            }
         }
     }
 
-    // Distinct custom template icon (compact rounded calendar frame + corner reset dot + progress ring?
-    // Keep it ultra-crisp at 18pt: 3/4 ring clockwise from 12 o'clock + top-right dot, clean single line weight).
+    // Monochrome template silhouette matching the Dock / About app icon:
+    // quota ring sweeping clockwise from 12 o'clock (~72%), top reset dot, and clean inner bars.
     private static func makeMenuBarIcon() -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { rect in
-            // Clean rounded calendar outline (distinct from Calendo's day-number glyph)
-            let frame = NSRect(x: 2.2, y: 2.0, width: 13.6, height: 12.2)
-            let outline = NSBezierPath(roundedRect: frame, xRadius: 2.8, yRadius: 2.8)
-            outline.lineWidth = 1.45
+            let center = NSPoint(x: rect.midX, y: rect.midY)
+            let radius: CGFloat = 7.0
+
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: center, radius: radius, startAngle: 90, endAngle: -165, clockwise: true)
+            arc.lineWidth = 1.65
+            arc.lineCapStyle = .round
             NSColor.black.setStroke()
-            outline.stroke()
+            arc.stroke()
 
-            // Top calendar binding pins
-            for x in [6.0, 12.0] as [CGFloat] {
-                let pin = NSBezierPath()
-                pin.move(to: NSPoint(x: x, y: 13.6))
-                pin.line(to: NSPoint(x: x, y: 16.0))
-                pin.lineWidth = 1.45
-                pin.lineCapStyle = .round
-                NSColor.black.setStroke()
-                pin.stroke()
-            }
-
-            // Inner 5h window progress bar + reset dot
-            let bar = NSBezierPath(roundedRect: NSRect(x: 4.8, y: 5.5, width: 5.4, height: 2.2), xRadius: 1.1, yRadius: 1.1)
-            NSColor.black.setFill()
-            bar.fill()
-
-            let dot = NSBezierPath(ovalIn: NSRect(x: 11.1, y: 5.5, width: 2.2, height: 2.2))
+            let dotRadius: CGFloat = 1.85
+            let dot = NSBezierPath(
+                ovalIn: NSRect(
+                    x: center.x - dotRadius,
+                    y: center.y + radius - dotRadius,
+                    width: dotRadius * 2,
+                    height: dotRadius * 2
+                )
+            )
             NSColor.black.setFill()
             dot.fill()
 
-            // Subtle header divider line
-            let headerLine = NSBezierPath()
-            headerLine.move(to: NSPoint(x: 2.6, y: 10.6))
-            headerLine.line(to: NSPoint(x: 15.4, y: 10.6))
-            headerLine.lineWidth = 1.2
-            NSColor.black.setStroke()
-            headerLine.stroke()
+            let topBar = NSBezierPath(
+                roundedRect: NSRect(x: center.x - 3.1, y: center.y + 0.65, width: 6.2, height: 1.8),
+                xRadius: 0.9,
+                yRadius: 0.9
+            )
+            NSColor.black.setFill()
+            topBar.fill()
+
+            let bottomBar = NSBezierPath(
+                roundedRect: NSRect(x: center.x - 3.1, y: center.y - 2.35, width: 4.5, height: 1.8),
+                xRadius: 0.9,
+                yRadius: 0.9
+            )
+            bottomBar.fill()
 
             return true
         }
@@ -197,68 +211,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        controller.refreshStatuses()
+        guard menu === statusMenu else { return }
+        populate(menu)
+    }
+
+    private func buildMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.showsStateColumn = false
+        menu.minimumWidth = 230
+        populate(menu)
+        return menu
+    }
+
+    private func populate(_ menu: NSMenu) {
+        // Avoid EventKit source refreshes while opening the menu so it appears instantly with no shift.
+        controller.refreshStatuses(includeSources: false)
         menu.removeAllItems()
 
-        if #available(macOS 14.0, *) {
-            menu.addItem(.sectionHeader(title: summaryText()))
-        } else {
-            let statusLine = NSMenuItem(title: summaryText(), action: nil, keyEquivalent: "")
-            statusLine.isEnabled = false
-            menu.addItem(statusLine)
-        }
-
-        if !controller.hasCalendarAccess {
+        if !controller.cliAvailable {
+            let missing = NSMenuItem(title: "CodexBarCLI not found", action: nil, keyEquivalent: "")
+            missing.isEnabled = false
+            menu.addItem(missing)
+            menu.addItem(.separator())
+        } else if !controller.hasCalendarAccess {
             if controller.calendarAccessDenied {
-                addItem(to: menu, title: "Open Calendar Privacy Settings…", symbol: "hand.raised", action: #selector(openPrivacy))
+                addItem(to: menu, title: "Open Calendar Privacy Settings…", action: #selector(openPrivacy))
             } else {
-                addItem(to: menu, title: "Grant Calendar Access…", symbol: "lock.open", action: #selector(grantCalendar))
+                addItem(to: menu, title: "Grant Calendar Access…", action: #selector(grantCalendar))
             }
+            menu.addItem(.separator())
         }
 
-        let syncTitle = controller.isSyncing ? "Syncing…" : "Sync Now"
-        let syncItem = addItem(to: menu, title: syncTitle, symbol: "arrow.triangle.2.circlepath", action: #selector(syncNow), key: "r")
-        syncItem.isEnabled = controller.cliAvailable && !controller.isSyncing
-
-        addItem(to: menu, title: "Open Calendar", symbol: "calendar", action: #selector(openCalendar))
+        addItem(to: menu, title: "Open Calendar", action: #selector(openCalendar))
 
         menu.addItem(.separator())
 
-        addItem(to: menu, title: "Settings…", symbol: "gearshape", action: #selector(openSettings), key: ",")
+        addItem(to: menu, title: "Settings…", action: #selector(openSettings), key: ",")
         if updater.isConfigured {
-            addItem(to: menu, title: "Check for Updates…", symbol: "arrow.down.circle", action: #selector(checkForUpdates))
+            addItem(to: menu, title: "Check for Updates…", action: #selector(checkForUpdates))
         }
 
         menu.addItem(.separator())
 
-        addItem(to: menu, title: "Quit CodexBar Calendar", symbol: "power", action: #selector(quit), key: "q")
+        addItem(to: menu, title: "Quit CodexBar Calendar", action: #selector(quit), key: "q")
     }
 
     @discardableResult
-    private func addItem(to menu: NSMenu, title: String, symbol: String? = nil, action: Selector, key: String = "") -> NSMenuItem {
+    private func addItem(to menu: NSMenu, title: String, action: Selector, key: String = "") -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
         item.target = self
-        if let symbol, let img = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
-            img.isTemplate = true
-            item.image = img
+        item.image = nil
+        // macOS 27 auto-injects a gear icon on "Settings…"; keep all rows cleanly aligned as text-only.
+        if #available(macOS 27.0, *) {
+            item.preferredImageVisibility = .hidden
         }
         return item
-    }
-
-    private func summaryText() -> String {
-        if !controller.cliAvailable {
-            return "CodexBarCLI not found"
-        }
-        if !controller.hasCalendarAccess {
-            return controller.calendarAccessDenied ? "Calendar access denied" : "Calendar access needed"
-        }
-        if let lastSync = controller.lastSyncDate {
-            let formatter = RelativeDateTimeFormatter()
-            formatter.unitsStyle = .abbreviated
-            let rel = formatter.localizedString(for: lastSync, relativeTo: Date())
-            return "Updated \(rel) · \(controller.settings.calendarName)"
-        }
-        return controller.lastStatusMessage
     }
 
     @objc private func syncNow() {

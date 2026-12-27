@@ -6,6 +6,12 @@ struct CalendarSourceOption: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
     let kind: String
+    let isDefault: Bool
+    let isLocal: Bool
+
+    var displayLabel: String {
+        isDefault ? "\(title) (Default)" : title
+    }
 }
 
 struct SyncSummary: Equatable, Sendable {
@@ -83,27 +89,57 @@ final class CalendarStore {
         guard hasFullAccess else { return [] }
         refreshStore(forceReset: needsReset)
         let allowed: Set<EKSourceType> = [.local, .calDAV, .exchange]
+        let defaultSourceID = store.defaultCalendarForNewEvents?.source?.sourceIdentifier
+
         return store.sources
-            .filter { allowed.contains($0.sourceType) }
-            .map { source in
+            .compactMap { source -> CalendarSourceOption? in
+                guard allowed.contains(source.sourceType) else { return nil }
+                // Exclude delegated/shared/subscribed CalDAV feeds (e.g. Holidays, sports feeds, Luma).
+                if source.isDelegate { return nil }
+
+                let writableCalendars = source.calendars(for: .event).filter {
+                    $0.allowsContentModifications && $0.type != .subscription && $0.type != .birthday
+                }
+
+                // Always keep `.local` ("On My Mac"); require at least one writable non-subscribed calendar for cloud sources.
+                if source.sourceType != .local && writableCalendars.isEmpty {
+                    return nil
+                }
+
                 let kind: String = switch source.sourceType {
-                case .local: "Local"
+                case .local: "On My Mac"
                 case .calDAV: "Cloud"
                 case .exchange: "Exchange"
                 default: "Other"
                 }
-                let display = source.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawTitle = source.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = rawTitle.isEmpty ? (source.sourceType == .local ? "On My Mac" : kind) : rawTitle
+
                 return CalendarSourceOption(
                     id: source.sourceIdentifier,
-                    title: display.isEmpty ? (source.sourceType == .local ? "On My Mac" : kind) : display,
-                    kind: kind
+                    title: title,
+                    kind: kind,
+                    isDefault: source.sourceIdentifier == defaultSourceID,
+                    isLocal: source.sourceType == .local
                 )
             }
             .sorted { lhs, rhs in
-                if lhs.kind == "Local" && rhs.kind != "Local" { return true }
-                if lhs.kind != "Local" && rhs.kind == "Local" { return false }
+                if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
+                if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
                 return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
             }
+    }
+
+    func existingCalendarLocation(named name: String) -> String? {
+        guard hasFullAccess else { return nil }
+        refreshStore(forceReset: needsReset)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetName = trimmed.isEmpty ? "CodexBar Quotas" : trimmed
+        guard let cal = store.calendars(for: .event).first(where: { $0.title == targetName && $0.allowsContentModifications }) else {
+            return nil
+        }
+        let sourceTitle = cal.source?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return sourceTitle.isEmpty ? "On My Mac" : sourceTitle
     }
 
     func sync(
@@ -238,14 +274,15 @@ final class CalendarStore {
         calendar.title = targetName
         calendar.cgColor = NSColor.systemTeal.cgColor
 
-        // Honor explicit user choice first; otherwise prefer local, then default calendar's source, then first writable cloud source.
+        // Honor explicit user choice first; otherwise follow Calendar.app's default account
+        // so alerts sync to other devices, then fall back to local or first writable cloud source.
         if !preferredSourceID.isEmpty,
            let preferred = store.sources.first(where: { $0.sourceIdentifier == preferredSourceID }) {
             calendar.source = preferred
-        } else if let local = store.sources.first(where: { $0.sourceType == .local }) {
-            calendar.source = local
         } else if let defaultSource = store.defaultCalendarForNewEvents?.source {
             calendar.source = defaultSource
+        } else if let local = store.sources.first(where: { $0.sourceType == .local }) {
+            calendar.source = local
         } else if let writable = store.sources.first(where: { $0.sourceType == .calDAV || $0.sourceType == .exchange }) {
             calendar.source = writable
         } else {

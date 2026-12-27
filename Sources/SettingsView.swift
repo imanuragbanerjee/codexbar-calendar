@@ -320,17 +320,36 @@ private struct CalendarPaneView: View {
             Section {
                 TextField("Target Calendar", text: $controller.settings.calendarName)
                 if !controller.availableSources.isEmpty {
+                    let localSources = controller.availableSources.filter(\.isLocal)
+                    let cloudSources = controller.availableSources.filter { !$0.isLocal }
                     Picker("Account", selection: $controller.settings.preferredSourceID) {
-                        Text("Automatic (On My Mac first)").tag("")
-                        ForEach(controller.availableSources) { source in
-                            Text(source.title).tag(source.id)
+                        Text("Default").tag("")
+                        if !localSources.isEmpty {
+                            Section("On My Mac") {
+                                ForEach(localSources) { source in
+                                    Text(source.displayLabel).tag(source.id)
+                                }
+                            }
                         }
+                        if !cloudSources.isEmpty {
+                            Section("Accounts") {
+                                ForEach(cloudSources) { source in
+                                    Text(source.displayLabel).tag(source.id)
+                                }
+                            }
+                        }
+                    }
+                }
+                if let location = controller.existingCalendarSource {
+                    LabeledContent("Current Location") {
+                        Text(location)
+                            .foregroundStyle(.secondary)
                     }
                 }
             } header: {
                 Text("Destination")
             } footer: {
-                Text("Events are written into a separate toggleable calendar in Apple Calendar.app. Account applies when creating a new calendar; your primary calendar is never modified.")
+                Text("Follows Calendar.app’s default account so alerts sync across your devices. Subscribed and read-only feeds are hidden.")
             }
 
             Section("Events") {
@@ -396,24 +415,21 @@ private struct AutomationPaneView: View {
                 }
 
                 LabeledContent("Events") {
-                    Text("usage_updated, quota_reset, quota_reached")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
-                }
-            } header: {
-                Text("CodexBar Hooks")
-            } footer: {
-                Text("Hooks let CodexBar push updates straight to this app with zero polling. Installing backs up config.json to config.json.bak first.")
-            }
-
-            Section {
-                HStack {
-                    Button(controller.hooksInstalled ? "Update Hook Rules" : "Install Hook Rules") {
-                        controller.installHookRules()
+                    HStack(spacing: 4) {
+                        ForEach(["usage_updated", "quota_reset", "quota_reached"], id: \.self) { name in
+                            Text(name)
+                                .font(.system(size: 11, design: .monospaced))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .fill(Color.primary.opacity(0.08))
+                                )
+                        }
                     }
-                    .disabled(!controller.cliAvailable)
+                }
 
+                HStack {
                     Button("Copy Hook JSON") {
                         let pasteboard = NSPasteboard.general
                         pasteboard.clearContents()
@@ -422,18 +438,40 @@ private struct AutomationPaneView: View {
                     }
 
                     Spacer()
+
+                    if controller.hooksInstalled {
+                        Button("Update Hook Rules") {
+                            controller.installHookRules()
+                        }
+                        .disabled(!controller.cliAvailable)
+                    } else {
+                        Button("Install Hook Rules") {
+                            controller.installHookRules()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!controller.cliAvailable)
+                    }
                 }
+            } header: {
+                Text("CodexBar Hooks")
+            } footer: {
+                Text("Hooks push updates straight from CodexBar with zero polling. Installing backs up config.json to config.json.bak first.")
             }
 
             Section {
-                LabeledContent("Relay Helper") {
+                LabeledContent {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([CodexBarPaths.hookExecutableURL])
+                    }
+                    .help(CodexBarPaths.hookExecutableURL.path)
+                } label: {
+                    Text("Relay Helper")
                     Text(CodexBarPaths.hookExecutableURL.lastPathComponent)
+                        .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
-                Text("CodexBar invokes the bundled relay helper instead of EventKit directly, so Calendar permission stays owned by CodexBar Calendar.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            } footer: {
+                Text("Called by CodexBar when hooks fire. Forwards updates to this app so only CodexBar Calendar requests Calendar access.")
             }
         }
         .formStyle(.grouped)
@@ -488,19 +526,6 @@ private struct AboutPaneView: View {
                         Text("Enabled in signed releases")
                             .font(.callout)
                             .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            Section("Files") {
-                LabeledContent("CodexBar Config") {
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([CodexBarPaths.codexBarConfigURL])
-                    }
-                }
-                LabeledContent("Hook Helper") {
-                    Button("Show in Finder") {
-                        NSWorkspace.shared.activateFileViewerSelecting([CodexBarPaths.hookExecutableURL])
                     }
                 }
             }

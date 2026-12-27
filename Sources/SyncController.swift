@@ -10,6 +10,9 @@ final class SyncController: ObservableObject {
             if oldValue.showInMenuBar != settings.showInMenuBar || oldValue.menuClickAction != settings.menuClickAction {
                 onMenuBarConfigChanged?()
             }
+            if oldValue.calendarName != settings.calendarName {
+                existingCalendarSource = calendarStore.existingCalendarLocation(named: settings.calendarName)
+            }
         }
     }
     var onMenuBarConfigChanged: (() -> Void)?
@@ -23,6 +26,7 @@ final class SyncController: ObservableObject {
     @Published var lastStatusMessage: String = "Ready"
     @Published var lastError: String?
     @Published var availableSources: [CalendarSourceOption] = []
+    @Published var existingCalendarSource: String?
     @Published var launchAtLogin: Bool = false
     @Published var loginRequiresApproval: Bool = false
 
@@ -52,12 +56,15 @@ final class SyncController: ObservableObject {
         return set
     }
 
-    func refreshStatuses() {
+    func refreshStatuses(includeSources: Bool = true) {
         cliAvailable = CodexBarBridge.findCLI() != nil
         hooksInstalled = CodexBarBridge.isHookInstalled()
         hasCalendarAccess = calendarStore.hasFullAccess
         calendarAccessDenied = !calendarStore.hasFullAccess && calendarStore.isDeniedOrRestricted
-        availableSources = calendarStore.availableWritableSources()
+        if includeSources {
+            availableSources = calendarStore.availableWritableSources()
+            existingCalendarSource = calendarStore.existingCalendarLocation(named: settings.calendarName)
+        }
         if #available(macOS 13.0, *) {
             let status = SMAppService.mainApp.status
             launchAtLogin = status == .enabled || status == .requiresApproval

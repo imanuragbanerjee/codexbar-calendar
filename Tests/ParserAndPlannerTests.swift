@@ -250,7 +250,7 @@ struct ParserAndPlannerTests {
         expect(decoded.calendarName == "My AI Quotas", "Expected preserved calendarName")
         expect(!decoded.includeShortWindowBlocks, "Expected preserved includeShortWindowBlocks")
         expect(decoded.showInMenuBar, "Expected default showInMenuBar = true")
-        expect(decoded.menuClickAction == .showMenu, "Expected default menuClickAction = .showMenu")
+        expect(decoded.menuClickAction == .openSettings, "Expected default menuClickAction = .openSettings")
         expect(decoded.preferredSourceID == "", "Expected default preferredSourceID = empty")
     }
 }
