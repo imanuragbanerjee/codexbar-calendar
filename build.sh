@@ -3,6 +3,8 @@ set -eu
 cd "$(dirname "$0")"
 
 version="${VERSION:-0.1.0}"
+# Sparkle compares CFBundleVersion (strictly numeric dot-separated components for macOS).
+build_number="${BUILD_NUMBER:-${version%%-*}}"
 sparkle_version="2.11.1"
 sparkle_dir=".build/deps/sparkle-${sparkle_version}"
 sparkle_zip=".build/deps/sparkle-${sparkle_version}.zip"
@@ -42,7 +44,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>
     <string>CodexBar Calendar</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${build_number}</string>
     <key>CFBundleShortVersionString</key>
     <string>${version}</string>
     <key>CFBundleExecutable</key>
