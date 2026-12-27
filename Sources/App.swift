@@ -73,6 +73,7 @@ struct CodexBarCalendarMain {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let controller = SyncController()
+    private let updater = AppUpdater()
     private var statusItem: NSStatusItem?
     private var settingsController: SettingsWindowController?
     private let statusMenu = NSMenu()
@@ -242,6 +243,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         addItem(to: menu, title: "Settings…", symbol: "gearshape", action: #selector(openSettings), key: ",")
+        if updater.isConfigured {
+            addItem(to: menu, title: "Check for Updates…", symbol: "arrow.down.circle", action: #selector(checkForUpdates))
+        }
 
         menu.addItem(.separator())
 
@@ -295,9 +299,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openSettings() {
         if settingsController == nil {
-            settingsController = SettingsWindowController(controller: controller)
+            settingsController = SettingsWindowController(controller: controller, updater: updater)
         }
         settingsController?.show()
+    }
+
+    @objc private func checkForUpdates() {
+        updater.checkForUpdates()
     }
 
     @objc private func quit() {

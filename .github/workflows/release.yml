@@ -15,6 +15,7 @@ jobs:
     env:
       HAS_SIGNING: ${{ secrets.APPLE_CERTIFICATE_P12 != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+      HAS_SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,6 +53,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.value }}
           CODEXBAR_CAL_SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_KEY }}
         run: |
           if [[ "$HAS_SIGNING" == "true" ]]; then
             ./build.sh release
@@ -78,6 +80,18 @@ jobs:
           rm -f "$ARCHIVE"
           ditto -c -k --keepParent .build/CodexBarCalendar.app "$ARCHIVE"
 
+      - name: Generate Sparkle appcast
+        if: env.HAS_SIGNING == 'true' && env.HAS_SPARKLE_KEY == 'true'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          mkdir -p .build/appcast-stage
+          cp .build/CodexBarCalendar-${{ steps.version.outputs.value }}-arm64.zip .build/appcast-stage/
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | .build/deps/sparkle-2.11.1/bin/generate_appcast \
+            --ed-key-file - \
+            .build/appcast-stage
+          mv .build/appcast-stage/appcast.xml .build/appcast.xml
+
       - name: Generate checksum file
         env:
           VERSION: ${{ steps.version.outputs.value }}
@@ -90,11 +104,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          draft: true
           generate_release_notes: true
           files: |
             .build/CodexBarCalendar-${{ steps.version.outputs.value }}-arm64.zip
             .build/CodexBarCalendar-${{ steps.version.outputs.value }}-arm64.zip.sha256
+            .build/appcast.xml
 
       - name: Cleanup temporary keychain
         if: always() && env.KEYCHAIN_PATH != ''

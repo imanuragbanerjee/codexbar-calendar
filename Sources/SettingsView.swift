@@ -6,8 +6,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let window: NSWindow
     nonisolated(unsafe) private var localKeyMonitor: Any?
 
-    init(controller: SyncController) {
-        let rootView = SettingsShellView(controller: controller)
+    init(controller: SyncController, updater: AppUpdater) {
+        let rootView = SettingsShellView(controller: controller, updater: updater)
         let host = NSHostingController(rootView: rootView)
         host.sizingOptions = []
         window = NSWindow(contentViewController: host)
@@ -66,7 +66,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private enum SettingsPane: String, CaseIterable, Identifiable {
+enum SettingsPane: String, CaseIterable, Identifiable {
     case general
     case calendar
     case automation
@@ -102,9 +102,16 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
     }
 }
 
-private struct SettingsShellView: View {
+struct SettingsShellView: View {
     @ObservedObject var controller: SyncController
-    @State private var selection: SettingsPane = .general
+    @ObservedObject var updater: AppUpdater
+    @State private var selection: SettingsPane
+
+    init(controller: SyncController, updater: AppUpdater, initialSelection: SettingsPane = .general) {
+        self.controller = controller
+        self.updater = updater
+        self._selection = State(initialValue: initialSelection)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -201,7 +208,7 @@ private struct SettingsShellView: View {
             case .automation:
                 AutomationPaneView(controller: controller)
             case .about:
-                AboutPaneView()
+                AboutPaneView(updater: updater)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -428,6 +435,8 @@ private struct AutomationPaneView: View {
 }
 
 private struct AboutPaneView: View {
+    @ObservedObject var updater: AppUpdater
+
     private var versionString: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
     }
@@ -453,6 +462,26 @@ private struct AboutPaneView: View {
                     }
                 }
                 .padding(.vertical, 4)
+            }
+
+            Section("Updates") {
+                if updater.isConfigured {
+                    Toggle("Check automatically", isOn: Binding(
+                        get: { updater.automaticallyChecksForUpdates },
+                        set: { updater.automaticallyChecksForUpdates = $0 }
+                    ))
+                    LabeledContent("Sparkle Updater") {
+                        Button("Check for Updates…") {
+                            updater.checkForUpdates()
+                        }
+                    }
+                } else {
+                    LabeledContent("Sparkle Updater") {
+                        Text("Enabled in signed releases")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
 
             Section("Files") {

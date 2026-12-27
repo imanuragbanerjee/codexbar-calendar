@@ -14,4 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bundled `CodexBarCalendarHook` relay helper so Calendar permission stays owned by `CodexBarCalendar.app`.
 - Optional **Remove Past Events Automatically** toggle.
 - Custom slate-teal quota ring app icon (`AppIcon.icns`) and template menu bar icon.
-- Draft Homebrew Cask (`packaging/homebrew/codexbar-calendar.rb`) and GitHub Actions CI/Release workflows.
+- Configurable reset alert lead time (`At reset time`, `5m`, `10m`, `15m`, `30m`, `1h` before).
+- Hideable menu bar icon toggle with reopen-to-foreground support.
+- Sparkle 2.11.1 auto-updater integration (activates automatically when `SPARKLE_PUBLIC_KEY` is supplied).
+- Rendered 2x Retina Settings screenshots (`docs/screenshots/`).
+- Homebrew Cask (`packaging/homebrew/codexbar-calendar.rb`) and GitHub Actions CI/Release workflows.
