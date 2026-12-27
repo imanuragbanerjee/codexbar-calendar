@@ -18,6 +18,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var includeShortResetMarkers: Bool = true
     var includeLongResetMarkers: Bool = true
     var addAlertAtReset: Bool = false
+    var alertMinutesBefore: Int = 0
     var removeEndedEvents: Bool = false
     var showInMenuBar: Bool = true
     var menuClickAction: MenuBarClickAction = .showMenu
@@ -33,6 +34,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         includeShortResetMarkers = try c.decodeIfPresent(Bool.self, forKey: .includeShortResetMarkers) ?? true
         includeLongResetMarkers = try c.decodeIfPresent(Bool.self, forKey: .includeLongResetMarkers) ?? true
         addAlertAtReset = try c.decodeIfPresent(Bool.self, forKey: .addAlertAtReset) ?? false
+        alertMinutesBefore = try c.decodeIfPresent(Int.self, forKey: .alertMinutesBefore) ?? 0
         removeEndedEvents = try c.decodeIfPresent(Bool.self, forKey: .removeEndedEvents) ?? false
         showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? true
         menuClickAction = try c.decodeIfPresent(MenuBarClickAction.self, forKey: .menuClickAction) ?? .showMenu
@@ -112,7 +114,7 @@ struct CalendarEventPlan: Equatable, Sendable {
     let startDate: Date
     let endDate: Date
     let notes: String
-    let addAlertAtStart: Bool
+    let alertOffsetSeconds: TimeInterval?
 
     var markerToken: String {
         "[codexbar-cal:v1:\(key)]"

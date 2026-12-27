@@ -57,8 +57,9 @@ struct CodexBarCalendarMain {
                 print("• \(plan.title)")
                 print("  When: \(formatter.string(from: plan.startDate)) → \(formatter.string(from: plan.endDate))")
                 print("  Key:  \(plan.key)")
-                if plan.addAlertAtStart {
-                    print("  Alert: At start")
+                if let offset = plan.alertOffsetSeconds {
+                    let mins = Int((-offset / 60).rounded())
+                    print("  Alert: \(mins == 0 ? "At reset" : "\(mins)m before reset")")
                 }
                 print("")
             }
@@ -140,39 +141,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // Distinct custom template icon (quota arc + reset dot + single window bar)
+    // Distinct custom template icon (compact rounded calendar frame + corner reset dot + progress ring?
+    // Keep it ultra-crisp at 18pt: 3/4 ring clockwise from 12 o'clock + top-right dot, clean single line weight).
     private static func makeMenuBarIcon() -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { rect in
-            let center = NSPoint(x: rect.midX, y: rect.midY)
-            let radius: CGFloat = 6.8
-
-            let arc = NSBezierPath()
-            arc.appendArc(withCenter: center, radius: radius, startAngle: 55, endAngle: -215, clockwise: true)
-            arc.lineWidth = 1.65
-            arc.lineCapStyle = .round
+            // Clean rounded calendar outline (distinct from Calendo's day-number glyph)
+            let frame = NSRect(x: 2.2, y: 2.0, width: 13.6, height: 12.2)
+            let outline = NSBezierPath(roundedRect: frame, xRadius: 2.8, yRadius: 2.8)
+            outline.lineWidth = 1.45
             NSColor.black.setStroke()
-            arc.stroke()
+            outline.stroke()
 
-            let dotRadius: CGFloat = 1.75
-            let dot = NSBezierPath(
-                ovalIn: NSRect(
-                    x: center.x - dotRadius,
-                    y: center.y + radius - dotRadius,
-                    width: dotRadius * 2,
-                    height: dotRadius * 2
-                )
-            )
+            // Top calendar binding pins
+            for x in [6.0, 12.0] as [CGFloat] {
+                let pin = NSBezierPath()
+                pin.move(to: NSPoint(x: x, y: 13.6))
+                pin.line(to: NSPoint(x: x, y: 16.0))
+                pin.lineWidth = 1.45
+                pin.lineCapStyle = .round
+                NSColor.black.setStroke()
+                pin.stroke()
+            }
+
+            // Inner 5h window progress bar + reset dot
+            let bar = NSBezierPath(roundedRect: NSRect(x: 4.8, y: 5.5, width: 5.4, height: 2.2), xRadius: 1.1, yRadius: 1.1)
+            NSColor.black.setFill()
+            bar.fill()
+
+            let dot = NSBezierPath(ovalIn: NSRect(x: 11.1, y: 5.5, width: 2.2, height: 2.2))
             NSColor.black.setFill()
             dot.fill()
 
-            let bar = NSBezierPath(
-                roundedRect: NSRect(x: center.x - 3.6, y: center.y - 1.1, width: 7.2, height: 2.2),
-                xRadius: 1.1,
-                yRadius: 1.1
-            )
-            NSColor.black.setFill()
-            bar.fill()
+            // Subtle header divider line
+            let headerLine = NSBezierPath()
+            headerLine.move(to: NSPoint(x: 2.6, y: 10.6))
+            headerLine.line(to: NSPoint(x: 15.4, y: 10.6))
+            headerLine.lineWidth = 1.2
+            NSColor.black.setStroke()
+            headerLine.stroke()
 
             return true
         }
@@ -210,39 +217,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.refreshStatuses()
         menu.removeAllItems()
 
-        let statusLine = NSMenuItem(title: summaryText(), action: nil, keyEquivalent: "")
-        statusLine.isEnabled = false
-        menu.addItem(statusLine)
-
-        menu.addItem(.separator())
+        if #available(macOS 14.0, *) {
+            menu.addItem(.sectionHeader(title: summaryText()))
+        } else {
+            let statusLine = NSMenuItem(title: summaryText(), action: nil, keyEquivalent: "")
+            statusLine.isEnabled = false
+            menu.addItem(statusLine)
+        }
 
         if !controller.hasCalendarAccess {
             if controller.calendarAccessDenied {
-                addItem(to: menu, title: "Open Calendar Privacy Settings…", action: #selector(openPrivacy))
+                addItem(to: menu, title: "Open Calendar Privacy Settings…", symbol: "hand.raised", action: #selector(openPrivacy))
             } else {
-                addItem(to: menu, title: "Grant Calendar Access…", action: #selector(grantCalendar))
+                addItem(to: menu, title: "Grant Calendar Access…", symbol: "lock.open", action: #selector(grantCalendar))
             }
         }
 
         let syncTitle = controller.isSyncing ? "Syncing…" : "Sync Now"
-        let syncItem = addItem(to: menu, title: syncTitle, action: #selector(syncNow), key: "r")
+        let syncItem = addItem(to: menu, title: syncTitle, symbol: "arrow.triangle.2.circlepath", action: #selector(syncNow), key: "r")
         syncItem.isEnabled = controller.cliAvailable && !controller.isSyncing
 
-        addItem(to: menu, title: "Open Calendar", action: #selector(openCalendar))
+        addItem(to: menu, title: "Open Calendar", symbol: "calendar", action: #selector(openCalendar))
 
         menu.addItem(.separator())
 
-        addItem(to: menu, title: "Settings…", action: #selector(openSettings), key: ",")
+        addItem(to: menu, title: "Settings…", symbol: "gearshape", action: #selector(openSettings), key: ",")
 
         menu.addItem(.separator())
 
-        addItem(to: menu, title: "Quit CodexBar Calendar", action: #selector(quit), key: "q")
+        addItem(to: menu, title: "Quit CodexBar Calendar", symbol: "power", action: #selector(quit), key: "q")
     }
 
     @discardableResult
-    private func addItem(to menu: NSMenu, title: String, action: Selector, key: String = "") -> NSMenuItem {
+    private func addItem(to menu: NSMenu, title: String, symbol: String? = nil, action: Selector, key: String = "") -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
         item.target = self
+        if let symbol, let img = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
+            img.isTemplate = true
+            item.image = img
+        }
         return item
     }
 

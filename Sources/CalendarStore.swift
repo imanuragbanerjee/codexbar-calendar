@@ -246,11 +246,14 @@ final class CalendarStore {
             changed = true
         }
 
-        let hasAlarm = !(event.alarms?.isEmpty ?? true)
-        if plan.addAlertAtStart && !hasAlarm {
-            event.alarms = [EKAlarm(relativeOffset: 0)]
-            changed = true
-        } else if !plan.addAlertAtStart && hasAlarm {
+        let existingOffset = event.alarms?.first?.relativeOffset
+        let hasMultipleAlarms = (event.alarms?.count ?? 0) > 1
+        if let desiredOffset = plan.alertOffsetSeconds {
+            if existingOffset != desiredOffset || hasMultipleAlarms {
+                event.alarms = [EKAlarm(relativeOffset: desiredOffset)]
+                changed = true
+            }
+        } else if existingOffset != nil {
             event.alarms = nil
             changed = true
         }

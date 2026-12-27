@@ -38,12 +38,13 @@ enum EventPlanner {
                             startDate: start,
                             endDate: window.resetsAt,
                             notes: notes,
-                            addAlertAtStart: false
+                            alertOffsetSeconds: nil
                         )
                     )
                 }
 
                 if settings.includeShortResetMarkers {
+                    let offset: TimeInterval? = settings.addAlertAtReset ? -Double(max(0, settings.alertMinutesBefore)) * 60 : nil
                     let title = "\(window.providerDisplayName) · \(window.label) Resets"
                     plans.append(
                         CalendarEventPlan(
@@ -55,11 +56,12 @@ enum EventPlanner {
                             startDate: window.resetsAt,
                             endDate: window.resetsAt.addingTimeInterval(resetMarkerDuration),
                             notes: notes,
-                            addAlertAtStart: settings.addAlertAtReset
+                            alertOffsetSeconds: offset
                         )
                     )
                 }
             } else if settings.includeLongResetMarkers {
+                let offset: TimeInterval? = settings.addAlertAtReset ? -Double(max(0, settings.alertMinutesBefore)) * 60 : nil
                 let title = "\(window.providerDisplayName) · \(window.label) Resets (\(window.remainingPercent)% left)"
                 plans.append(
                     CalendarEventPlan(
@@ -71,7 +73,7 @@ enum EventPlanner {
                         startDate: window.resetsAt,
                         endDate: window.resetsAt.addingTimeInterval(resetMarkerDuration),
                         notes: notes,
-                        addAlertAtStart: settings.addAlertAtReset
+                        alertOffsetSeconds: offset
                     )
                 )
             }

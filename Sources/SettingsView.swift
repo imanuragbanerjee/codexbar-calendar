@@ -9,6 +9,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     init(controller: SyncController) {
         let rootView = SettingsShellView(controller: controller)
         let host = NSHostingController(rootView: rootView)
+        host.sizingOptions = []
         window = NSWindow(contentViewController: host)
         super.init()
 
@@ -17,7 +18,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 660, height: 470))
+        window.setContentSize(NSSize(width: 680, height: 530))
         window.delegate = self
         window.center()
 
@@ -111,7 +112,7 @@ private struct SettingsShellView: View {
             Divider()
             detailPane
         }
-        .frame(width: 660, height: 470)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
         .onAppear {
             controller.refreshStatuses()
@@ -325,9 +326,19 @@ private struct CalendarPaneView: View {
 
             Section {
                 Toggle("Alert at Reset Time", isOn: $controller.settings.addAlertAtReset)
+                if controller.settings.addAlertAtReset {
+                    Picker("Notify", selection: $controller.settings.alertMinutesBefore) {
+                        Text("At reset time").tag(0)
+                        Text("5 minutes before").tag(5)
+                        Text("10 minutes before").tag(10)
+                        Text("15 minutes before").tag(15)
+                        Text("30 minutes before").tag(30)
+                        Text("1 hour before").tag(60)
+                    }
+                }
                 Toggle("Remove Past Events Automatically", isOn: $controller.settings.removeEndedEvents)
             } footer: {
-                Text("Rolling windows update in place instead of duplicating. Enabling auto-remove clears ended quota events on the next sync.")
+                Text("Calendar.app sends the notification using the alert set on each reset event. Rolling windows update in place instead of duplicating.")
             }
 
             Section {

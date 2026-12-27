@@ -89,14 +89,15 @@ struct ParserAndPlannerTests {
 
         var settings = AppSettings()
         settings.addAlertAtReset = true
+        settings.alertMinutesBefore = 10
         let plans = EventPlanner.planEvents(for: windows, settings: settings)
         // Codex primary (block + reset), Codex secondary (reset), Grok primary (reset)
         expect(plans.count == 4, "Expected 4 events, got \(plans.count)")
         expect(plans[0].key == "codex:primary:window", "unexpected key \(plans[0].key)")
         expect(plans[0].endDate.timeIntervalSince(plans[0].startDate) == 300 * 60, "5h window length mismatch")
-        expect(!plans[0].addAlertAtStart, "window block should not alert by default")
+        expect(plans[0].alertOffsetSeconds == nil, "window block should not alert by default")
         expect(plans[1].key == "codex:primary:reset", "unexpected key \(plans[1].key)")
-        expect(plans[1].addAlertAtStart, "reset marker should alert when enabled")
+        expect(plans[1].alertOffsetSeconds == -600, "reset marker should alert 10m before when enabled")
         expect(plans[2].key == "codex:secondary:reset", "unexpected key \(plans[2].key)")
         expect(plans[2].notes.contains("40% in deficit"), "pace summary missing in notes")
         expect(plans[3].key == "grok:primary:reset", "unexpected key \(plans[3].key)")
