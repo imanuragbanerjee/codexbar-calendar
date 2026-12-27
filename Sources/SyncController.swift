@@ -22,7 +22,6 @@ final class SyncController: ObservableObject {
     @Published var lastSyncDate: Date?
     @Published var lastStatusMessage: String = "Ready"
     @Published var lastError: String?
-    @Published var lastEventCount: Int = 0
     @Published var launchAtLogin: Bool = false
     @Published var loginRequiresApproval: Bool = false
 
@@ -106,7 +105,6 @@ final class SyncController: ObservableObject {
                 removeEndedEvents: settings.removeEndedEvents
             )
             lastSyncDate = Date()
-            lastEventCount = plans.count
             lastStatusMessage = "Synced \(plans.count) event(s) (+\(summary.created) ~\(summary.updated) -\(summary.removed))"
         } catch {
             lastError = error.localizedDescription
@@ -143,7 +141,6 @@ final class SyncController: ObservableObject {
         do {
             try await calendarStore.requestAccess()
             let removed = try calendarStore.clearManagedEvents(calendarName: settings.calendarName)
-            lastEventCount = 0
             lastStatusMessage = "Removed \(removed) synced event(s)"
         } catch {
             lastError = error.localizedDescription

@@ -26,8 +26,7 @@ struct ScreenshotRenderer {
 
         let captures: [(pane: SettingsPane, file: String)] = [
             (.general, "settings-general.png"),
-            (.calendar, "settings-calendar.png"),
-            (.automation, "settings-automation.png")
+            (.calendar, "settings-calendar.png")
         ]
 
         let updater = AppUpdater()

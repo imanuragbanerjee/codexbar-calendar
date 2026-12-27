@@ -11,23 +11,12 @@ enum EventPlanner {
 
         for window in windows {
             let baseKey = "\(window.provider.lowercased()):\(window.slot)"
-            var noteLines: [String] = []
-            noteLines.append("Provider: \(window.providerDisplayName)")
-            noteLines.append("Window: \(window.label)" + (window.windowMinutes.map { " (\($0)m)" } ?? ""))
-            noteLines.append("Usage: \(window.roundedUsedPercent)% used (\(window.remainingPercent)% left)")
-            if let pace = window.paceSummary {
-                noteLines.append("Pace: \(pace)")
-            }
-            if let updatedAt = window.updatedAt {
-                noteLines.append("Updated: \(timeFormatter.string(from: updatedAt))")
-            }
-            let notes = noteLines.joined(separator: "\n")
+            let notes = buildNotes(for: window, formatter: timeFormatter)
 
             if window.isShortWindow {
                 if settings.includeShortWindowBlocks, let minutes = window.windowMinutes, minutes > 0 {
                     let start = window.resetsAt.addingTimeInterval(-Double(minutes) * 60)
-                    let displayLabel = shortLabel(for: window)
-                    let title = "\(window.providerDisplayName) · \(displayLabel) (\(window.remainingPercent)% left)"
+                    let title = "\(window.providerDisplayName) · \(shortLabel(for: window)) (\(window.remainingPercent)% left)"
                     plans.append(
                         CalendarEventPlan(
                             key: "\(baseKey):window",
@@ -44,38 +33,12 @@ enum EventPlanner {
                 }
 
                 if settings.includeShortResetMarkers {
-                    let offset: TimeInterval? = settings.addAlertAtReset ? -Double(max(0, settings.alertMinutesBefore)) * 60 : nil
                     let title = "\(window.providerDisplayName) · \(window.label) Resets"
-                    plans.append(
-                        CalendarEventPlan(
-                            key: "\(baseKey):reset",
-                            provider: window.provider.lowercased(),
-                            slot: window.slot,
-                            kind: .resetMarker,
-                            title: title,
-                            startDate: window.resetsAt,
-                            endDate: window.resetsAt.addingTimeInterval(resetMarkerDuration),
-                            notes: notes,
-                            alertOffsetSeconds: offset
-                        )
-                    )
+                    plans.append(resetMarkerPlan(for: window, baseKey: baseKey, title: title, notes: notes, settings: settings))
                 }
             } else if settings.includeLongResetMarkers {
-                let offset: TimeInterval? = settings.addAlertAtReset ? -Double(max(0, settings.alertMinutesBefore)) * 60 : nil
                 let title = "\(window.providerDisplayName) · \(window.label) Resets (\(window.remainingPercent)% left)"
-                plans.append(
-                    CalendarEventPlan(
-                        key: "\(baseKey):reset",
-                        provider: window.provider.lowercased(),
-                        slot: window.slot,
-                        kind: .resetMarker,
-                        title: title,
-                        startDate: window.resetsAt,
-                        endDate: window.resetsAt.addingTimeInterval(resetMarkerDuration),
-                        notes: notes,
-                        alertOffsetSeconds: offset
-                    )
-                )
+                plans.append(resetMarkerPlan(for: window, baseKey: baseKey, title: title, notes: notes, settings: settings))
             }
         }
 
@@ -84,6 +47,44 @@ enum EventPlanner {
         }
 
         return plans
+    }
+
+    private static func buildNotes(for window: QuotaWindow, formatter: DateFormatter) -> String {
+        var lines: [String] = [
+            "Provider: \(window.providerDisplayName)",
+            "Window: \(window.label)" + (window.windowMinutes.map { " (\($0)m)" } ?? ""),
+            "Usage: \(window.roundedUsedPercent)% used (\(window.remainingPercent)% left)"
+        ]
+        if let pace = window.paceSummary {
+            lines.append("Pace: \(pace)")
+        }
+        if let updatedAt = window.updatedAt {
+            lines.append("Updated: \(formatter.string(from: updatedAt))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func resetMarkerPlan(
+        for window: QuotaWindow,
+        baseKey: String,
+        title: String,
+        notes: String,
+        settings: AppSettings
+    ) -> CalendarEventPlan {
+        let offset: TimeInterval? = settings.addAlertAtReset
+            ? -Double(max(0, settings.alertMinutesBefore)) * 60
+            : nil
+        return CalendarEventPlan(
+            key: "\(baseKey):reset",
+            provider: window.provider.lowercased(),
+            slot: window.slot,
+            kind: .resetMarker,
+            title: title,
+            startDate: window.resetsAt,
+            endDate: window.resetsAt.addingTimeInterval(resetMarkerDuration),
+            notes: notes,
+            alertOffsetSeconds: offset
+        )
     }
 
     private static func shortLabel(for window: QuotaWindow) -> String {

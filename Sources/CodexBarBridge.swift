@@ -40,12 +40,17 @@ enum CodexBarPaths {
     }
 
     static var hookExecutableURL: URL {
-        let bundleURL = Bundle.main.bundleURL
-        return bundleURL.appendingPathComponent("Contents/Helpers/CodexBarCalendarHook")
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/CodexBarCalendarHook")
     }
 }
 
 enum CodexBarBridge {
+    private static let hookRules: [(id: String, event: String)] = [
+        ("codexbar-calendar-usage-updated", "usage_updated"),
+        ("codexbar-calendar-quota-reset", "quota_reset"),
+        ("codexbar-calendar-quota-reached", "quota_reached")
+    ]
+
     static func findCLI() -> String? {
         let fm = FileManager.default
         if fm.isExecutableFile(atPath: CodexBarPaths.bundledCLI) {
@@ -59,12 +64,24 @@ enum CodexBarBridge {
         return nil
     }
 
-    static func fetchUsageWindows() async throws -> [QuotaWindow] {
+    static func fetchUsageWindowsSync() throws -> [QuotaWindow] {
         guard let cli = findCLI() else {
             throw CodexBarBridgeError.cliNotFound
         }
-        let data = try await runProcess(executable: cli, arguments: ["usage", "--format", "json"])
+        let data = try runProcessSync(executable: cli, arguments: ["usage", "--format", "json"])
         return try CodexBarPayloadParser.parse(data: data)
+    }
+
+    static func fetchUsageWindows() async throws -> [QuotaWindow] {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    continuation.resume(returning: try fetchUsageWindowsSync())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     static func isHookInstalled() -> Bool {
@@ -85,8 +102,7 @@ enum CodexBarBridge {
     static func installHookRules() throws -> URL {
         let configURL = CodexBarPaths.codexBarConfigURL
         let fm = FileManager.default
-        let dir = configURL.deletingLastPathComponent()
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: configURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         var root: [String: Any] = ["version": 1]
         if fm.fileExists(atPath: configURL.path) {
@@ -102,30 +118,14 @@ enum CodexBarBridge {
 
         var hooks = (root["hooks"] as? [String: Any]) ?? [:]
         var events = (hooks["events"] as? [[String: Any]]) ?? []
-        let targetExecutable = CodexBarPaths.hookExecutableURL.path
-        let desiredRules: [(id: String, event: String)] = [
-            ("codexbar-calendar-usage-updated", "usage_updated"),
-            ("codexbar-calendar-quota-reset", "quota_reset"),
-            ("codexbar-calendar-quota-reached", "quota_reached")
-        ]
+        let ourIDs = Set(hookRules.map(\.id))
 
-        // Remove older versions of our own rules, preserving all user rules.
-        let ourIDs = Set(desiredRules.map(\.id))
+        // Replace older copies of our own rules while preserving all user rules.
         events.removeAll { item in
-            if let id = item["id"] as? String, ourIDs.contains(id) { return true }
-            return false
+            guard let id = item["id"] as? String else { return false }
+            return ourIDs.contains(id)
         }
-
-        for rule in desiredRules {
-            events.append([
-                "id": rule.id,
-                "enabled": true,
-                "event": rule.event,
-                "executable": targetExecutable,
-                "arguments": [],
-                "timeoutSeconds": 10
-            ])
-        }
+        events.append(contentsOf: makeRuleDictionaries(executable: CodexBarPaths.hookExecutableURL.path))
 
         hooks["enabled"] = true
         hooks["events"] = events
@@ -138,73 +138,64 @@ enum CodexBarBridge {
     }
 
     static func sampleHookRulesJSON() -> String {
-        let executable = CodexBarPaths.hookExecutableURL.path
         let payload: [String: Any] = [
             "enabled": true,
-            "events": [
-                [
-                    "id": "codexbar-calendar-usage-updated",
-                    "enabled": true,
-                    "event": "usage_updated",
-                    "executable": executable,
-                    "arguments": [],
-                    "timeoutSeconds": 10
-                ],
-                [
-                    "id": "codexbar-calendar-quota-reset",
-                    "enabled": true,
-                    "event": "quota_reset",
-                    "executable": executable,
-                    "arguments": [],
-                    "timeoutSeconds": 10
-                ],
-                [
-                    "id": "codexbar-calendar-quota-reached",
-                    "enabled": true,
-                    "event": "quota_reached",
-                    "executable": executable,
-                    "arguments": [],
-                    "timeoutSeconds": 10
-                ]
-            ]
+            "events": makeRuleDictionaries(executable: CodexBarPaths.hookExecutableURL.path)
         ]
         let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
         return data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 
-    private static func runProcess(executable: String, arguments: [String]) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: executable)
-                process.arguments = arguments
-
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
-
-                do {
-                    try process.run()
-                    let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-
-                    if process.terminationStatus == 0 {
-                        continuation.resume(returning: outData)
-                    } else {
-                        let msg = String(data: errData, encoding: .utf8)
-                            ?? String(data: outData, encoding: .utf8)
-                            ?? ""
-                        continuation.resume(throwing: CodexBarBridgeError.processFailed(
-                            status: process.terminationStatus,
-                            message: msg
-                        ))
-                    }
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+    private static func makeRuleDictionaries(executable: String) -> [[String: Any]] {
+        hookRules.map { rule in
+            [
+                "id": rule.id,
+                "enabled": true,
+                "event": rule.event,
+                "executable": executable,
+                "arguments": [],
+                "timeoutSeconds": 10
+            ]
         }
+    }
+
+    private static func runProcessSync(executable: String, arguments: [String]) throws -> Data {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        try process.run()
+
+        // Drain stdout and stderr concurrently to avoid pipe-buffer deadlocks.
+        let group = DispatchGroup()
+        var outData = Data()
+        var errData = Data()
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+
+        process.waitUntilExit()
+        group.wait()
+
+        guard process.terminationStatus == 0 else {
+            let msg = String(data: errData, encoding: .utf8)
+                ?? String(data: outData, encoding: .utf8)
+                ?? ""
+            throw CodexBarBridgeError.processFailed(status: process.terminationStatus, message: msg)
+        }
+        return outData
     }
 }

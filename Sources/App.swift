@@ -25,25 +25,7 @@ struct CodexBarCalendarMain {
                 let data = try Data(contentsOf: url)
                 windows = try CodexBarPayloadParser.parse(data: data)
             } else {
-                guard let cli = CodexBarBridge.findCLI() else {
-                    throw CodexBarBridgeError.cliNotFound
-                }
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: cli)
-                process.arguments = ["usage", "--format", "json"]
-                let out = Pipe()
-                let err = Pipe()
-                process.standardOutput = out
-                process.standardError = err
-                try process.run()
-                let data = out.fileHandleForReading.readDataToEndOfFile()
-                let errData = err.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                guard process.terminationStatus == 0 else {
-                    let msg = String(data: errData, encoding: .utf8) ?? String(data: data, encoding: .utf8) ?? ""
-                    throw CodexBarBridgeError.processFailed(status: process.terminationStatus, message: msg)
-                }
-                windows = try CodexBarPayloadParser.parse(data: data)
+                windows = try CodexBarBridge.fetchUsageWindowsSync()
             }
 
             let plans = EventPlanner.planEvents(for: windows, settings: settings)
