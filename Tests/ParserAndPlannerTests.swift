@@ -16,6 +16,7 @@ struct ParserAndPlannerTests {
         try testEmptyAndMissingResetSkipped()
         try testPartialProviderErrorArray()
         try testRemoveEndedEvents()
+        try testSettingsBackwardCompatibility()
         print("All ParserAndPlannerTests passed.")
     }
 
@@ -234,5 +235,20 @@ struct ParserAndPlannerTests {
         let plans = EventPlanner.planEvents(for: windows, settings: settings, now: afterSessionReset)
         expect(plans.count == 1, "Expected only future weekly reset, got \(plans.count)")
         expect(plans[0].key == "codex:secondary:reset", "Expected codex:secondary:reset")
+    }
+
+    private static func testSettingsBackwardCompatibility() throws {
+        // Older saved settings JSON missing newer fields should decode with defaults.
+        let legacyJSON = """
+        {
+          "calendarName": "My AI Quotas",
+          "includeShortWindowBlocks": false
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        expect(decoded.calendarName == "My AI Quotas", "Expected preserved calendarName")
+        expect(!decoded.includeShortWindowBlocks, "Expected preserved includeShortWindowBlocks")
+        expect(decoded.showInMenuBar, "Expected default showInMenuBar = true")
+        expect(decoded.menuClickAction == .showMenu, "Expected default menuClickAction = .showMenu")
     }
 }

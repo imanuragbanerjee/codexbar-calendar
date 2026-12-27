@@ -3,34 +3,21 @@ import SwiftUI
 
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
-    private let tabs = NSTabViewController()
     private let window: NSWindow
     nonisolated(unsafe) private var localKeyMonitor: Any?
 
     init(controller: SyncController) {
-        tabs.tabStyle = .toolbar
-        tabs.transitionOptions = []
-
-        let items: [(title: String, symbol: String, view: AnyView)] = [
-            ("General", "gearshape", AnyView(GeneralSettingsTab(controller: controller))),
-            ("Calendar", "calendar", AnyView(CalendarSettingsTab(controller: controller))),
-            ("Hooks", "arrow.triangle.2.circlepath", AnyView(HooksSettingsTab(controller: controller)))
-        ]
-
-        for entry in items {
-            let host = NSHostingController(rootView: entry.view.frame(width: 470, height: 390))
-            host.title = entry.title
-            let item = NSTabViewItem(viewController: host)
-            item.label = entry.title
-            item.image = NSImage(systemSymbolName: entry.symbol, accessibilityDescription: entry.title)
-            tabs.addTabViewItem(item)
-        }
-
-        window = NSWindow(contentViewController: tabs)
+        let rootView = SettingsShellView(controller: controller)
+        let host = NSHostingController(rootView: rootView)
+        window = NSWindow(contentViewController: host)
         super.init()
-        window.styleMask = [.titled, .closable]
+
+        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 470, height: 390))
+        window.setContentSize(NSSize(width: 660, height: 470))
         window.delegate = self
         window.center()
 
@@ -38,8 +25,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             guard let self, self.window.isVisible, self.window.isKeyWindow, self.window.attachedSheet == nil else {
                 return event
             }
-            let isCmdW = event.keyCode == 13 && event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
-            let isEscape = event.keyCode == 53 && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            let isCmdW = event.keyCode == 13 && mods == .command
+            let isEscape = event.keyCode == 53 && mods.isEmpty
             if isCmdW || isEscape {
                 self.window.performClose(nil)
                 return nil
@@ -60,12 +48,182 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private struct GeneralSettingsTab: View {
+private enum SettingsPane: String, CaseIterable, Identifiable {
+    case general
+    case calendar
+    case automation
+    case about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .calendar: "Calendar"
+        case .automation: "Automation"
+        case .about: "About"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .calendar: "calendar"
+        case .automation: "bolt.horizontal.fill"
+        case .about: "info.circle.fill"
+        }
+    }
+
+    var badgeColor: Color {
+        switch self {
+        case .general: Color(nsColor: .systemGray)
+        case .calendar: Color(nsColor: .systemTeal)
+        case .automation: Color(nsColor: .systemPurple)
+        case .about: Color(nsColor: .systemBlue)
+        }
+    }
+}
+
+private struct SettingsShellView: View {
     @ObservedObject var controller: SyncController
-    @State private var showClearConfirmation = false
+    @State private var selection: SettingsPane = .general
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            detailPane
+        }
+        .frame(width: 660, height: 470)
+        .ignoresSafeArea()
+        .onAppear {
+            controller.refreshStatuses()
+        }
+    }
+
+    private var sidebar: some View {
+        ZStack {
+            VisualEffectBackdrop(material: .sidebar, blendingMode: .behindWindow)
+
+            VStack(alignment: .leading, spacing: 14) {
+                sidebarItem(.general)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    sectionHeader("Settings")
+                    sidebarItem(.calendar)
+                    sidebarItem(.automation)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    sectionHeader("CodexBar Calendar")
+                    sidebarItem(.about)
+                }
+
+                Spacer()
+            }
+            .padding(.top, 46)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 12)
+        }
+        .frame(width: 210)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 3)
+    }
+
+    private func sidebarItem(_ pane: SettingsPane) -> some View {
+        let isSelected = selection == pane
+        return Button {
+            selection = pane
+        } label: {
+            HStack(spacing: 9) {
+                iconBadge(symbol: pane.symbol, color: pane.badgeColor, size: 22)
+                Text(pane.title)
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(isSelected ? Color.primary.opacity(0.11) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var detailPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                iconBadge(symbol: selection.symbol, color: selection.badgeColor, size: 24)
+                Text(selection.title)
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                if controller.isSyncing {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+            .padding(.bottom, 10)
+
+            switch selection {
+            case .general:
+                GeneralPaneView(controller: controller)
+            case .calendar:
+                CalendarPaneView(controller: controller)
+            case .automation:
+                AutomationPaneView(controller: controller)
+            case .about:
+                AboutPaneView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+private struct GeneralPaneView: View {
+    @ObservedObject var controller: SyncController
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { controller.launchAtLogin },
+                    set: { controller.toggleLaunchAtLogin($0) }
+                ))
+                if controller.loginRequiresApproval {
+                    Button("Review Login Items…") {
+                        controller.openLoginItemsSettings()
+                    }
+                }
+
+                Picker("Show in menu bar", selection: $controller.settings.showInMenuBar) {
+                    Text("Icon").tag(true)
+                    Text("None").tag(false)
+                }
+
+                Picker("When clicking menu bar icon", selection: $controller.settings.menuClickAction) {
+                    ForEach(MenuBarClickAction.allCases, id: \.self) { action in
+                        Text(action.title).tag(action)
+                    }
+                }
+                .disabled(!controller.settings.showInMenuBar)
+            } footer: {
+                if !controller.settings.showInMenuBar {
+                    Text("When hidden, reopen CodexBar Calendar from Spotlight or Finder to bring Settings to the foreground.")
+                }
+            }
+
             Section("Status") {
                 LabeledContent("CodexBar CLI") {
                     statusLabel(
@@ -109,33 +267,56 @@ private struct GeneralSettingsTab: View {
                 }
             }
 
-            Section("Startup") {
-                Toggle("Open at Login", isOn: Binding(
-                    get: { controller.launchAtLogin },
-                    set: { controller.toggleLaunchAtLogin($0) }
-                ))
-                if controller.loginRequiresApproval {
-                    Button("Review Login Items…") {
-                        controller.openLoginItemsSettings()
+            Section {
+                HStack {
+                    Button("Open Calendar") {
+                        if let url = URL(string: "ical://") {
+                            NSWorkspace.shared.open(url)
+                        }
                     }
+                    Spacer()
+                    Button(controller.isSyncing ? "Syncing…" : "Sync Now") {
+                        Task { await controller.syncNow() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(controller.isSyncing || !controller.cliAvailable)
                 }
+            }
+        }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+private struct CalendarPaneView: View {
+    @ObservedObject var controller: SyncController
+    @State private var showClearConfirmation = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Target Calendar", text: $controller.settings.calendarName)
+            } header: {
+                Text("Destination")
+            } footer: {
+                Text("Events are written into a separate toggleable calendar in Apple Calendar.app. Your primary calendar is never modified.")
+            }
+
+            Section("Events") {
+                Toggle("5h / Short Window Blocks", isOn: $controller.settings.includeShortWindowBlocks)
+                Toggle("Short-Window Reset Markers", isOn: $controller.settings.includeShortResetMarkers)
+                Toggle("Weekly / Long Reset Markers", isOn: $controller.settings.includeLongResetMarkers)
             }
 
             Section {
-                LabeledContent("Show in Finder") {
-                    HStack(spacing: 8) {
-                        Button("CodexBar Config") {
-                            NSWorkspace.shared.activateFileViewerSelecting([CodexBarPaths.codexBarConfigURL])
-                        }
-                        .help(CodexBarPaths.codexBarConfigURL.path)
+                Toggle("Alert at Reset Time", isOn: $controller.settings.addAlertAtReset)
+                Toggle("Remove Past Events Automatically", isOn: $controller.settings.removeEndedEvents)
+            } footer: {
+                Text("Rolling windows update in place instead of duplicating. Enabling auto-remove clears ended quota events on the next sync.")
+            }
 
-                        Button("Hook Helper") {
-                            NSWorkspace.shared.activateFileViewerSelecting([CodexBarPaths.hookExecutableURL])
-                        }
-                        .help(CodexBarPaths.hookExecutableURL.path)
-                    }
-                }
-
+            Section {
                 LabeledContent("Synced Events") {
                     Button("Remove All…", role: .destructive) {
                         showClearConfirmation = true
@@ -145,7 +326,7 @@ private struct GeneralSettingsTab: View {
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)
-        .onAppear { controller.refreshStatuses() }
+        .scrollContentBackground(.hidden)
         .confirmationDialog(
             "Remove all synced events from “\(controller.settings.calendarName)”?",
             isPresented: $showClearConfirmation,
@@ -161,62 +342,13 @@ private struct GeneralSettingsTab: View {
     }
 }
 
-private struct CalendarSettingsTab: View {
+private struct AutomationPaneView: View {
     @ObservedObject var controller: SyncController
 
     var body: some View {
         Form {
             Section {
-                TextField("Target Calendar", text: $controller.settings.calendarName)
-            } header: {
-                Text("Destination")
-            } footer: {
-                Text("Events are placed in a separate toggleable calendar in Apple Calendar.app (default: CodexBar Quotas). Your primary calendar is never modified.")
-            }
-
-            Section {
-                Toggle("5h / Short Window Blocks", isOn: $controller.settings.includeShortWindowBlocks)
-                Toggle("Short-Window Reset Markers", isOn: $controller.settings.includeShortResetMarkers)
-                Toggle("Weekly / Long Reset Markers", isOn: $controller.settings.includeLongResetMarkers)
-            } header: {
-                Text("Events")
-            }
-
-            Section {
-                Toggle("Alert at Reset Time", isOn: $controller.settings.addAlertAtReset)
-                Toggle("Remove Past Events Automatically", isOn: $controller.settings.removeEndedEvents)
-            } footer: {
-                Text("Rolling windows update in place instead of duplicating. Enabling auto-remove clears any ended quota events on the next sync.")
-            }
-
-            Section {
-                HStack {
-                    Button("Open Calendar") {
-                        if let url = URL(string: "ical://") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }
-                    Spacer()
-                    Button("Sync Now") {
-                        Task { await controller.syncNow() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(controller.isSyncing || !controller.cliAvailable)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .toggleStyle(.switch)
-    }
-}
-
-private struct HooksSettingsTab: View {
-    @ObservedObject var controller: SyncController
-
-    var body: some View {
-        Form {
-            Section {
-                LabeledContent("Status") {
+                LabeledContent("Hook Rules") {
                     statusLabel(
                         ok: controller.hooksInstalled,
                         text: controller.hooksInstalled ? "Installed" : "Not installed"
@@ -258,7 +390,7 @@ private struct HooksSettingsTab: View {
                     Text(CodexBarPaths.hookExecutableURL.lastPathComponent)
                         .foregroundStyle(.secondary)
                 }
-                Text("CodexBar calls the bundled relay helper instead of EventKit directly, so Calendar permission stays owned by CodexBar Calendar.")
+                Text("CodexBar invokes the bundled relay helper instead of EventKit directly, so Calendar permission stays owned by CodexBar Calendar.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -266,8 +398,91 @@ private struct HooksSettingsTab: View {
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)
-        .onAppear { controller.refreshStatuses() }
+        .scrollContentBackground(.hidden)
     }
+}
+
+private struct AboutPaneView: View {
+    private var versionString: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    if let icon = NSApp.applicationIconImage {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .frame(width: 56, height: 56)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("CodexBar Calendar")
+                            .font(.headline)
+                        Text("Version \(versionString)")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Text("Syncs CodexBar quota windows and resets into Apple Calendar.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Section("Files") {
+                LabeledContent("CodexBar Config") {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([CodexBarPaths.codexBarConfigURL])
+                    }
+                }
+                LabeledContent("Hook Helper") {
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([CodexBarPaths.hookExecutableURL])
+                    }
+                }
+            }
+
+            Section("Project") {
+                LabeledContent("License", value: "MIT")
+                LabeledContent("Repository") {
+                    Link("GitHub", destination: URL(string: "https://github.com/imanuragbanerjee/codexbar-calendar")!)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
+        .scrollContentBackground(.hidden)
+    }
+}
+
+private struct VisualEffectBackdrop: NSViewRepresentable {
+    let material: NSVisualEffectView.Material
+    let blendingMode: NSVisualEffectView.BlendingMode
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+    }
+}
+
+private func iconBadge(symbol: String, color: Color, size: CGFloat) -> some View {
+    RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+        .fill(color.gradient)
+        .frame(width: size, height: size)
+        .overlay(
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.54, weight: .semibold))
+                .foregroundStyle(.white)
+        )
 }
 
 private func statusLabel(ok: Bool, text: String) -> some View {

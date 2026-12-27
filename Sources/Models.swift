@@ -1,5 +1,17 @@
 import Foundation
 
+enum MenuBarClickAction: String, Codable, Equatable, CaseIterable, Sendable {
+    case showMenu
+    case syncNow
+
+    var title: String {
+        switch self {
+        case .showMenu: "Show menu"
+        case .syncNow: "Sync now"
+        }
+    }
+}
+
 struct AppSettings: Codable, Equatable, Sendable {
     var calendarName: String = "CodexBar Quotas"
     var includeShortWindowBlocks: Bool = true
@@ -7,8 +19,24 @@ struct AppSettings: Codable, Equatable, Sendable {
     var includeLongResetMarkers: Bool = true
     var addAlertAtReset: Bool = false
     var removeEndedEvents: Bool = false
+    var showInMenuBar: Bool = true
+    var menuClickAction: MenuBarClickAction = .showMenu
 
     static let defaultsKey = "codexbar.calendar.settings.v1"
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        calendarName = try c.decodeIfPresent(String.self, forKey: .calendarName) ?? "CodexBar Quotas"
+        includeShortWindowBlocks = try c.decodeIfPresent(Bool.self, forKey: .includeShortWindowBlocks) ?? true
+        includeShortResetMarkers = try c.decodeIfPresent(Bool.self, forKey: .includeShortResetMarkers) ?? true
+        includeLongResetMarkers = try c.decodeIfPresent(Bool.self, forKey: .includeLongResetMarkers) ?? true
+        addAlertAtReset = try c.decodeIfPresent(Bool.self, forKey: .addAlertAtReset) ?? false
+        removeEndedEvents = try c.decodeIfPresent(Bool.self, forKey: .removeEndedEvents) ?? false
+        showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? true
+        menuClickAction = try c.decodeIfPresent(MenuBarClickAction.self, forKey: .menuClickAction) ?? .showMenu
+    }
 
     static func load(from defaults: UserDefaults = .standard) -> AppSettings {
         guard let data = defaults.data(forKey: defaultsKey),

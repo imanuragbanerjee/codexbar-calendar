@@ -5,8 +5,14 @@ import SwiftUI
 @MainActor
 final class SyncController: ObservableObject {
     @Published var settings: AppSettings {
-        didSet { settings.save() }
+        didSet {
+            settings.save()
+            if oldValue.showInMenuBar != settings.showInMenuBar || oldValue.menuClickAction != settings.menuClickAction {
+                onMenuBarConfigChanged?()
+            }
+        }
     }
+    var onMenuBarConfigChanged: (() -> Void)?
     @Published var cliAvailable: Bool = false
     @Published var hooksInstalled: Bool = false
     @Published var hasCalendarAccess: Bool = false

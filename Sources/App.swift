@@ -72,22 +72,69 @@ struct CodexBarCalendarMain {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let controller = SyncController()
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
     private var settingsController: SettingsWindowController?
     private let statusMenu = NSMenu()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
-
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem.button {
-            button.image = Self.makeMenuBarIcon()
-            button.image?.accessibilityDescription = "CodexBar Calendar"
-            button.toolTip = "CodexBar Calendar"
-        }
-
         statusMenu.delegate = self
-        statusItem.menu = statusMenu
+
+        controller.onMenuBarConfigChanged = { [weak self] in
+            self?.applyStatusItemVisibility()
+        }
+        applyStatusItemVisibility()
+    }
+
+    // Reopening the app (from Spotlight, Finder, or Launchpad) brings Settings forward.
+    // Essential when "Show in menu bar" is set to "None".
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    private func applyStatusItemVisibility() {
+        if controller.settings.showInMenuBar {
+            if statusItem == nil {
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+                if let button = item.button {
+                    button.image = Self.makeMenuBarIcon()
+                    button.image?.accessibilityDescription = "CodexBar Calendar"
+                    button.toolTip = "CodexBar Calendar"
+                }
+                statusItem = item
+            }
+
+            if let item = statusItem, let button = item.button {
+                switch controller.settings.menuClickAction {
+                case .showMenu:
+                    item.menu = statusMenu
+                    button.target = nil
+                    button.action = nil
+                case .syncNow:
+                    item.menu = nil
+                    button.target = self
+                    button.action = #selector(statusItemClicked(_:))
+                    button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+                }
+            }
+        } else if let existing = statusItem {
+            NSStatusBar.system.removeStatusItem(existing)
+            statusItem = nil
+        }
+    }
+
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            menuNeedsUpdate(statusMenu)
+            statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+        } else {
+            syncNow()
+        }
     }
 
     // Distinct custom template icon (quota arc + reset dot + single window bar)
@@ -97,7 +144,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let center = NSPoint(x: rect.midX, y: rect.midY)
             let radius: CGFloat = 6.8
 
-            // Subtle quota arc
             let arc = NSBezierPath()
             arc.appendArc(withCenter: center, radius: radius, startAngle: 55, endAngle: -215, clockwise: true)
             arc.lineWidth = 1.65
@@ -105,7 +151,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSColor.black.setStroke()
             arc.stroke()
 
-            // Reset dot at top
             let dotRadius: CGFloat = 1.75
             let dot = NSBezierPath(
                 ovalIn: NSRect(
@@ -118,7 +163,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSColor.black.setFill()
             dot.fill()
 
-            // Inner horizontal slot bar
             let bar = NSBezierPath(
                 roundedRect: NSRect(x: center.x - 3.6, y: center.y - 1.1, width: 7.2, height: 2.2),
                 xRadius: 1.1,
@@ -133,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return image
     }
 
-    // Minimal main menu so standard Edit shortcuts (Cmd+C/V/A/X/Z) work inside Settings text fields.
+    // Minimal main menu so standard Edit shortcuts (Cmd+C/V/A/X) work inside Settings text fields.
     private func installMainMenu() {
         let mainMenu = NSMenu()
 
