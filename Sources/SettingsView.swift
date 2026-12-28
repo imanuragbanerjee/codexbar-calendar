@@ -273,7 +273,7 @@ private struct GeneralPaneView: View {
 
                 LabeledContent("Last Sync") {
                     if let lastSync = controller.lastSyncDate {
-                        Text(lastSync, style: .relative)
+                        Text(lastSyncFormatted(lastSync, source: controller.lastSyncSource))
                             .foregroundStyle(.secondary)
                     } else {
                         Text("Never")
@@ -570,6 +570,18 @@ private func iconBadge(symbol: String, color: Color, size: CGFloat) -> some View
                 .font(.system(size: size * 0.54, weight: .semibold))
                 .foregroundStyle(.white)
         )
+}
+
+private func lastSyncFormatted(_ date: Date, source: String?) -> String {
+    let formatter = DateFormatter()
+    formatter.doesRelativeDateFormatting = true
+    formatter.dateStyle = .short
+    formatter.timeStyle = .short
+    let timeText = formatter.string(from: date)
+    if let source, !source.isEmpty {
+        return "\(timeText) · \(source)"
+    }
+    return timeText
 }
 
 private func statusLabel(ok: Bool, text: String) -> some View {

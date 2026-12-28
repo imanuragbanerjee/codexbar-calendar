@@ -65,7 +65,7 @@ struct QuotaWindow: Equatable, Sendable {
     let label: String
     let windowMinutes: Int?
     let resetsAt: Date
-    let usedPercent: Double
+    let usedPercent: Double // Always normalized to 0...100
     let paceSummary: String?
     let updatedAt: Date?
 
@@ -102,6 +102,11 @@ struct QuotaWindow: Equatable, Sendable {
         default: provider.capitalized
         }
     }
+}
+
+struct ParseResult: Equatable, Sendable {
+    let windows: [QuotaWindow]
+    let warnings: [String]
 }
 
 enum PlannedEventKind: String, Equatable, Sendable {
@@ -157,26 +162,38 @@ enum CodexBarDateParser {
 
 enum CodexBarPayloadParser {
     static func parse(data: Data) throws -> [QuotaWindow] {
+        try parseWithWarnings(data: data).windows
+    }
+
+    static func parseWithWarnings(data: Data) throws -> ParseResult {
         let obj = try JSONSerialization.jsonObject(with: data)
         if let array = obj as? [[String: Any]] {
-            return parseCLIUsageArray(array)
+            return parseCLIUsageArrayWithWarnings(array)
         }
         if let dict = obj as? [String: Any] {
             if dict["usage"] is [String: Any] {
-                return parseCLIUsageArray([dict])
+                return parseCLIUsageArrayWithWarnings([dict])
             }
-            return parseHookPayload(dict)
+            return ParseResult(windows: parseHookPayload(dict), warnings: [])
         }
-        return []
+        return ParseResult(windows: [], warnings: [])
     }
 
-    static func parseCLIUsageArray(_ entries: [[String: Any]]) -> [QuotaWindow] {
+    static func parseCLIUsageArrayWithWarnings(_ entries: [[String: Any]]) -> ParseResult {
         var result: [QuotaWindow] = []
+        var warnings: [String] = []
         let slots = ["primary", "secondary", "tertiary"]
 
         for entry in entries {
-            guard let provider = entry["provider"] as? String,
-                  let usage = entry["usage"] as? [String: Any] else {
+            guard let provider = entry["provider"] as? String else {
+                continue
+            }
+            if let errorDict = entry["error"] as? [String: Any],
+               let message = nonEmptyString(errorDict["message"] as? String) {
+                warnings.append("\(provider): \(message)")
+                continue
+            }
+            guard let usage = entry["usage"] as? [String: Any] else {
                 continue
             }
             let labels = entry["rateWindowLabels"] as? [String: Any]
@@ -189,7 +206,7 @@ enum CodexBarPayloadParser {
                     continue
                 }
                 let windowMinutes = intValue(window["windowMinutes"])
-                let usedPercent = doubleValue(window["usedPercent"]) ?? 0
+                let usedPercent = clampPercent(doubleValue(window["usedPercent"]) ?? 0)
                 let label = nonEmptyString(labels?[slot] as? String) ?? inferLabel(windowMinutes: windowMinutes, slot: slot)
                 let paceEntry = pace?[slot] as? [String: Any]
                 let paceSummary = nonEmptyString(paceEntry?["summary"] as? String)
@@ -209,7 +226,7 @@ enum CodexBarPayloadParser {
             }
         }
 
-        return result
+        return ParseResult(windows: result, warnings: warnings)
     }
 
     static func parseHookPayload(_ dict: [String: Any]) -> [QuotaWindow] {
@@ -219,36 +236,51 @@ enum CodexBarPayloadParser {
         let updatedAt = CodexBarDateParser.parse(
             (dict["timestamp"] as? String) ?? (dict["observedAt"] as? String)
         )
+        let windowKind = nonEmptyString(dict["window"] as? String)?.lowercased()
         var result: [QuotaWindow] = []
 
-        // Primary window (Hooks emit singular `resetAt` / `usagePercent`, also accept plural as fallback)
+        // CodexBar hook payloads emit `usagePercent` / `secondaryUsagePercent` as 0...1 fractions,
+        // while `usedPercent` (CLI format fallback) is already 0...100.
         let primaryReset = CodexBarDateParser.parse(
             (dict["resetAt"] as? String) ?? (dict["resetsAt"] as? String)
         )
+        let secondaryReset = CodexBarDateParser.parse(
+            (dict["secondaryResetAt"] as? String) ?? (dict["secondaryResetsAt"] as? String)
+        )
+
         if let primaryReset {
-            let minutes = intValue(dict["windowMinutes"])
-            let used = doubleValue(dict["usagePercent"]) ?? doubleValue(dict["usedPercent"]) ?? 0
+            let inferredMinutes = intValue(dict["windowMinutes"]) ?? minutesForWindowKind(windowKind)
+            let slot: String = (secondaryReset == nil && windowKind == "weekly") ? "secondary" : "primary"
+            let label = labelForWindowKind(windowKind) ?? inferLabel(windowMinutes: inferredMinutes, slot: slot)
+            let usedPercent: Double
+            if let fraction = doubleValue(dict["usagePercent"]) {
+                usedPercent = clampPercent(fraction * 100.0)
+            } else {
+                usedPercent = clampPercent(doubleValue(dict["usedPercent"]) ?? 0)
+            }
+
             result.append(
                 QuotaWindow(
                     provider: provider,
-                    slot: "primary",
-                    label: inferLabel(windowMinutes: minutes, slot: "primary"),
-                    windowMinutes: minutes,
+                    slot: slot,
+                    label: label,
+                    windowMinutes: inferredMinutes,
                     resetsAt: primaryReset,
-                    usedPercent: used,
+                    usedPercent: usedPercent,
                     paceSummary: nil,
                     updatedAt: updatedAt
                 )
             )
         }
 
-        // Secondary window
-        let secondaryReset = CodexBarDateParser.parse(
-            (dict["secondaryResetAt"] as? String) ?? (dict["secondaryResetsAt"] as? String)
-        )
         if let secondaryReset {
             let minutes = intValue(dict["secondaryWindowMinutes"])
-            let used = doubleValue(dict["secondaryUsagePercent"]) ?? doubleValue(dict["secondaryUsedPercent"]) ?? 0
+            let usedPercent: Double
+            if let fraction = doubleValue(dict["secondaryUsagePercent"]) {
+                usedPercent = clampPercent(fraction * 100.0)
+            } else {
+                usedPercent = clampPercent(doubleValue(dict["secondaryUsedPercent"]) ?? 0)
+            }
             result.append(
                 QuotaWindow(
                     provider: provider,
@@ -256,7 +288,7 @@ enum CodexBarPayloadParser {
                     label: inferLabel(windowMinutes: minutes, slot: "secondary"),
                     windowMinutes: minutes,
                     resetsAt: secondaryReset,
-                    usedPercent: used,
+                    usedPercent: usedPercent,
                     paceSummary: nil,
                     updatedAt: updatedAt
                 )
@@ -292,6 +324,28 @@ enum CodexBarPayloadParser {
             return "\(minutes / 1440)d Window"
         }
         return "\(minutes)m Window"
+    }
+
+    private static func minutesForWindowKind(_ kind: String?) -> Int? {
+        switch kind {
+        case "session": 300
+        case "weekly": 10080
+        case "daily": 1440
+        default: nil
+        }
+    }
+
+    private static func labelForWindowKind(_ kind: String?) -> String? {
+        switch kind {
+        case "session": "5h Session"
+        case "weekly": "Weekly"
+        case "daily": "Daily"
+        default: nil
+        }
+    }
+
+    private static func clampPercent(_ value: Double) -> Double {
+        max(0, min(100, value))
     }
 
     private static func intValue(_ any: Any?) -> Int? {

@@ -16,7 +16,7 @@ enum EventPlanner {
             if window.isShortWindow {
                 if settings.includeShortWindowBlocks, let minutes = window.windowMinutes, minutes > 0 {
                     let start = window.resetsAt.addingTimeInterval(-Double(minutes) * 60)
-                    let title = "\(window.providerDisplayName) · \(shortLabel(for: window)) (\(window.remainingPercent)% left)"
+                    let title = "\(window.providerDisplayName) · \(shortLabel(for: window))"
                     plans.append(
                         CalendarEventPlan(
                             key: "\(baseKey):window",
@@ -37,7 +37,7 @@ enum EventPlanner {
                     plans.append(resetMarkerPlan(for: window, baseKey: baseKey, title: title, notes: notes, settings: settings))
                 }
             } else if settings.includeLongResetMarkers {
-                let title = "\(window.providerDisplayName) · \(window.label) Resets (\(window.remainingPercent)% left)"
+                let title = "\(window.providerDisplayName) · \(window.label) Resets"
                 plans.append(resetMarkerPlan(for: window, baseKey: baseKey, title: title, notes: notes, settings: settings))
             }
         }
@@ -52,12 +52,8 @@ enum EventPlanner {
     private static func buildNotes(for window: QuotaWindow, formatter: DateFormatter) -> String {
         var lines: [String] = [
             "Provider: \(window.providerDisplayName)",
-            "Window: \(window.label)" + (window.windowMinutes.map { " (\($0)m)" } ?? ""),
-            "Usage: \(window.roundedUsedPercent)% used (\(window.remainingPercent)% left)"
+            "Window: \(window.label)" + (window.windowMinutes.map { " (\($0)m)" } ?? "")
         ]
-        if let pace = window.paceSummary {
-            lines.append("Pace: \(pace)")
-        }
         if let updatedAt = window.updatedAt {
             lines.append("Updated: \(formatter.string(from: updatedAt))")
         }

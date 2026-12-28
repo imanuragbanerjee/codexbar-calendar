@@ -64,19 +64,33 @@ enum CodexBarBridge {
         return nil
     }
 
-    static func fetchUsageWindowsSync() throws -> [QuotaWindow] {
+    static func fetchUsageResultSync() throws -> ParseResult {
         guard let cli = findCLI() else {
             throw CodexBarBridgeError.cliNotFound
         }
-        let data = try runProcessSync(executable: cli, arguments: ["usage", "--format", "json"])
-        return try CodexBarPayloadParser.parse(data: data)
+        let outcome = try runProcessSync(executable: cli, arguments: ["usage", "--format", "json"])
+        if let parsed = try? CodexBarPayloadParser.parseWithWarnings(data: outcome.stdout),
+           !parsed.windows.isEmpty {
+            return parsed
+        }
+        if outcome.status != 0 {
+            let msg = String(data: outcome.stderr, encoding: .utf8)
+                ?? String(data: outcome.stdout, encoding: .utf8)
+                ?? ""
+            throw CodexBarBridgeError.processFailed(status: outcome.status, message: msg)
+        }
+        return try CodexBarPayloadParser.parseWithWarnings(data: outcome.stdout)
     }
 
-    static func fetchUsageWindows() async throws -> [QuotaWindow] {
+    static func fetchUsageWindowsSync() throws -> [QuotaWindow] {
+        try fetchUsageResultSync().windows
+    }
+
+    static func fetchUsageResult() async throws -> ParseResult {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    continuation.resume(returning: try fetchUsageWindowsSync())
+                    continuation.resume(returning: try fetchUsageResultSync())
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -159,7 +173,13 @@ enum CodexBarBridge {
         }
     }
 
-    private static func runProcessSync(executable: String, arguments: [String]) throws -> Data {
+    private struct ProcessOutcome {
+        let status: Int32
+        let stdout: Data
+        let stderr: Data
+    }
+
+    private static func runProcessSync(executable: String, arguments: [String]) throws -> ProcessOutcome {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -190,12 +210,6 @@ enum CodexBarBridge {
         process.waitUntilExit()
         group.wait()
 
-        guard process.terminationStatus == 0 else {
-            let msg = String(data: errData, encoding: .utf8)
-                ?? String(data: outData, encoding: .utf8)
-                ?? ""
-            throw CodexBarBridgeError.processFailed(status: process.terminationStatus, message: msg)
-        }
-        return outData
+        return ProcessOutcome(status: process.terminationStatus, stdout: outData, stderr: errData)
     }
 }

@@ -23,6 +23,7 @@ final class SyncController: ObservableObject {
     @Published var calendarAccessDenied: Bool = false
     @Published var isSyncing: Bool = false
     @Published var lastSyncDate: Date?
+    @Published var lastSyncSource: String?
     @Published var lastStatusMessage: String = "Ready"
     @Published var lastError: String?
     @Published var availableSources: [CalendarSourceOption] = []
@@ -30,17 +31,31 @@ final class SyncController: ObservableObject {
     @Published var launchAtLogin: Bool = false
     @Published var loginRequiresApproval: Bool = false
 
+    private static let lastSyncDateKey = "codexbar.calendar.lastSyncDate.v1"
+    private static let lastSyncSourceKey = "codexbar.calendar.lastSyncSource.v1"
+
     private let calendarStore = CalendarStore()
     nonisolated(unsafe) private var notificationObserver: NSObjectProtocol?
     private var pendingHookDrain = false
 
     init() {
         self.settings = AppSettings.load()
+        self.lastSyncDate = UserDefaults.standard.object(forKey: Self.lastSyncDateKey) as? Date
+        self.lastSyncSource = UserDefaults.standard.string(forKey: Self.lastSyncSourceKey)
         refreshStatuses()
         startHookListener()
         Task {
             await drainHookInbox()
         }
+    }
+
+    private func recordSyncSuccess(source: String, message: String) {
+        let now = Date()
+        lastSyncDate = now
+        lastSyncSource = source
+        lastStatusMessage = message
+        UserDefaults.standard.set(now, forKey: Self.lastSyncDateKey)
+        UserDefaults.standard.set(source, forKey: Self.lastSyncSourceKey)
     }
 
     deinit {
@@ -100,22 +115,26 @@ final class SyncController: ObservableObject {
                 onRestoreFocusAfterPrompt?()
             }
 
-            let windows = try await CodexBarBridge.fetchUsageWindows()
-            if windows.isEmpty {
+            let result = try await CodexBarBridge.fetchUsageResult()
+            if result.windows.isEmpty {
+                lastError = result.warnings.isEmpty ? nil : result.warnings.joined(separator: "\n")
                 lastStatusMessage = "No quota windows with reset times returned (kept existing events)"
                 return
             }
-            let plans = EventPlanner.planEvents(for: windows, settings: settings)
+            let plans = EventPlanner.planEvents(for: result.windows, settings: settings)
             let summary = try calendarStore.sync(
                 plans: plans,
                 calendarName: settings.calendarName,
                 preferredSourceID: settings.preferredSourceID,
-                isFullSnapshot: true,
+                isFullSnapshot: result.warnings.isEmpty,
                 enabledKinds: enabledKinds,
                 removeEndedEvents: settings.removeEndedEvents
             )
-            lastSyncDate = Date()
-            lastStatusMessage = "Synced \(plans.count) event(s) (+\(summary.created) ~\(summary.updated) -\(summary.removed))"
+            lastError = result.warnings.isEmpty ? nil : result.warnings.joined(separator: "\n")
+            recordSyncSuccess(
+                source: "Manual",
+                message: "Synced \(plans.count) event(s) (+\(summary.created) ~\(summary.updated) -\(summary.removed))"
+            )
         } catch {
             lastError = error.localizedDescription
             lastStatusMessage = "Sync failed"
@@ -237,8 +256,11 @@ final class SyncController: ObservableObject {
         }
 
         if processed > 0 {
-            lastSyncDate = Date()
-            lastStatusMessage = "Updated from \(processed) hook event(s)"
+            lastError = nil
+            recordSyncSuccess(
+                source: "Hook",
+                message: "Updated from \(processed) hook event(s)"
+            )
         }
     }
 }
