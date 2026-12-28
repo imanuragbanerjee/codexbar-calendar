@@ -5,17 +5,24 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (e.g. 0.1.0)
+        required: true
+        type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: macos-15
-    env:
-      HAS_SIGNING: ${{ secrets.APPLE_CERTIFICATE_P12 != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' && secrets.APPLE_SIGNING_IDENTITY != '' }}
-      HAS_NOTARY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
-      HAS_SPARKLE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY != '' }}
+    timeout-minutes: 30
+    environment: release
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -24,15 +31,49 @@ jobs:
 
       - name: Resolve version
         id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            version="${GITHUB_REF_NAME#v}"
           else
-            echo "value=0.1.0-dev" >> "$GITHUB_OUTPUT"
+            version="${INPUT_VERSION#v}"
           fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid SemVer version: '$version' (expected X.Y.Z)"
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Verify required secrets
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          missing=0
+          for name in \
+            APPLE_CERTIFICATE_P12 \
+            APPLE_CERTIFICATE_PASSWORD \
+            APPLE_SIGNING_IDENTITY \
+            APPLE_ID \
+            APPLE_APP_SPECIFIC_PASSWORD \
+            APPLE_TEAM_ID \
+            SPARKLE_PUBLIC_KEY \
+            SPARKLE_PRIVATE_KEY; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required secret: $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
 
       - name: Import Developer ID certificate
-        if: env.HAS_SIGNING == 'true'
         env:
           P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12 }}
           P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -51,21 +92,14 @@ jobs:
       - name: Run unit tests
         run: ./test.sh
 
-      - name: Build release archive
+      - name: Build and sign release archive
         env:
           VERSION: ${{ steps.version.outputs.value }}
           CODEXBAR_CAL_SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           SPARKLE_PUBLIC_KEY: ${{ secrets.SPARKLE_PUBLIC_KEY }}
-        run: |
-          if [[ "$HAS_SIGNING" == "true" ]]; then
-            ./build.sh release
-          else
-            unset CODEXBAR_CAL_SIGN_IDENTITY
-            ./build.sh release
-          fi
+        run: ./build.sh release
 
-      - name: Notarize and staple
-        if: env.HAS_SIGNING == 'true' && env.HAS_NOTARY == 'true'
+      - name: Notarize, staple, and verify Gatekeeper
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -79,39 +113,41 @@ jobs:
             --team-id "$APPLE_TEAM_ID" \
             --wait
           xcrun stapler staple .build/CodexBarCalendar.app
+          spctl --assess --type exec --verbose=4 .build/CodexBarCalendar.app
           rm -f "$ARCHIVE"
           ditto -c -k --keepParent .build/CodexBarCalendar.app "$ARCHIVE"
 
-      - name: Generate Sparkle appcast
-        if: env.HAS_SIGNING == 'true' && env.HAS_SPARKLE_KEY == 'true'
+      - name: Generate Sparkle appcast and checksum
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        run: |
-          mkdir -p .build/appcast-stage
-          cp .build/CodexBarCalendar-${{ steps.version.outputs.value }}-arm64.zip .build/appcast-stage/
-          printf '%s' "$SPARKLE_PRIVATE_KEY" | .build/deps/sparkle-2.11.1/bin/generate_appcast \
-            --ed-key-file - \
-            .build/appcast-stage
-          mv .build/appcast-stage/appcast.xml .build/appcast.xml
-
-      - name: Generate checksum file
-        env:
           VERSION: ${{ steps.version.outputs.value }}
         run: |
-          ARCHIVE=".build/CodexBarCalendar-${VERSION}-arm64.zip"
-          (cd .build && shasum -a 256 "$(basename "$ARCHIVE")" > "$(basename "$ARCHIVE").sha256")
-          cat "${ARCHIVE}.sha256"
+          ARCHIVE="CodexBarCalendar-${VERSION}-arm64.zip"
+          mkdir -p .build/appcast-stage
+          cp ".build/${ARCHIVE}" ".build/appcast-stage/"
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | .build/deps/sparkle-2.11.1/bin/generate_appcast \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/imanuragbanerjee/codexbar-calendar/releases/download/v${VERSION}/" \
+            .build/appcast-stage
+          mv .build/appcast-stage/appcast.xml .build/appcast.xml
+          (cd .build && shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256")
+          cat ".build/${ARCHIVE}.sha256"
 
-      - name: Create GitHub Release
+      - name: Create draft GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
+          draft: true
           generate_release_notes: true
           files: |
             .build/CodexBarCalendar-${{ steps.version.outputs.value }}-arm64.zip
             .build/CodexBarCalendar-${{ steps.version.outputs.value }}-arm64.zip.sha256
             .build/appcast.xml
 
-      - name: Cleanup temporary keychain
-        if: always() && env.KEYCHAIN_PATH != ''
-        run: security delete-keychain "$KEYCHAIN_PATH" || true
+      - name: Cleanup temporary keychain and certificate
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12"
+          if [[ -n "${KEYCHAIN_PATH:-}" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
